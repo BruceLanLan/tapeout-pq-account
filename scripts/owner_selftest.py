@@ -472,7 +472,7 @@ def journey():
     snap = A.rpc(url, "evm_snapshot", [])                                          # a recovery appears after it was signed
     evil = thief(seed, "thief-between")
     own("rotate", "--pending", hex(evil), code=1, has=("内容和这次写的不同", "--again"))
-    again = own("rotate", has=("换成新的日常钥匙 0x" + j2["root"], "挡不住它", f"veto --pending {hex(evil)}"))
+    again = own("rotate", has=("换成新的日常钥匙 0x" + j2["root"], "挡不住它", f"veto --pending 0x{evil:064x}"))
     ok(data_of(again) == data_of(t) and state()["next"] == at + 1, "the same bytes, and what they do not do")
     A.rpc(url, "evm_revert", [snap])
     t2 = own("rotate", "--again", "--first", SHOP, "0.01", has=("内容：付 0.01 币给 " + SHOP, "换成新的日常钥匙"))

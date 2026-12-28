@@ -136,11 +136,12 @@ def chinese(msg: str) -> str:
             m = re.match(r"ALERT: RECOVERY PENDING, (?:takes effect in ([\d.]+) hours|can be finalized NOW by anyone); new root (0x[0-9a-f]{1,64}), "
                          r"new backup root (none|\(value in the local log\))\. If it is not yours: ", x)
         if m:
+            root = f"0x{int(m[2], 16):064x}"                # as owner.py and the key files show it: the watcher drops leading zeros
             when = f"约 {m[1]} 小时后生效" if m[1] else "现在谁都可以让它生效"
             do = ("已经不能否决，马上把资产搬走" if "no longer be vetoed" in x else
-                  f"马上用日常钥匙否决（在有签名器的那台电脑上；下面是本机的路径）：\ncd {home(os.path.dirname(HERE))} && python3 scripts/owner.py veto --pending {m[2]}\n"
+                  f"马上用日常钥匙否决（在有签名器的那台电脑上；下面是本机的路径）：\ncd {home(os.path.dirname(HERE))} && python3 scripts/owner.py veto --pending {root}\n"
                   "再用 python3 scripts/owner.py landed 确认它真的生效，然后把资产搬走")
-            out.append(f"有人用备份钥匙发起了恢复，{when}。新的日常钥匙：{m[2]}；新的备份钥匙："
+            out.append(f"有人用备份钥匙发起了恢复，{when}。新的日常钥匙：{root}；新的备份钥匙："
                        f"{'没有' if m[3] in ('none', '0x0') else '见本机日志'}。\n如果不是你发起的：{do}")
             continue
         if c and c[1] in FIELD:

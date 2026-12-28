@@ -256,6 +256,7 @@ with tempfile.TemporaryDirectory() as d:
     N.HERE = full
     esc = N.chinese(N.outside("ALERT\nALERT: RECOVERY PENDING, can be finalized NOW by anyone; new root 0x11, new backup root 0x0. If it is not yours: it can no longer be vetoed, move"))
     ok("已经不能否决" in esc and "owner.py" not in esc and "没有。" in esc, f"escalated: no veto command: {esc}")
+    ok("新的日常钥匙：0x" + "0" * 62 + "11；" in esc, "the Chinese text shows a key in full, as owner.py does")
     ok("没有中文说法" in N.chinese("ALERT\nALERT: something of a later version") and "日常钥匙变了" in N.chinese("ALERT\nALERT: root changed: a -> b"),
        "an unknown line is announced, not dropped")
     os.remove(p("s.notify"))
