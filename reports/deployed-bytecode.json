@@ -1,0 +1,122 @@
+{
+ "chainId": 97,
+ "sourceCommit": "b581804",
+ "solc": "0.8.24+commit.e11b9ed9",
+ "settings": "foundry.toml: optimizer 200 runs, via_ir, evm cancun",
+ "deployments": [
+  {
+   "name": "SlhDsaSha2_128sVerifier",
+   "address": "0x92369002b381a9d5791282757926108c2199de3b",
+   "tx": "0x33044943d8ad9c12f85e265a7e860f9177e0c57d96a163868e0e6b2824afd156",
+   "txTo": null,
+   "createAddress": "0x92369002b381a9d5791282757926108c2199de3b",
+   "addressMatchesCreate": true,
+   "creation": "equal",
+   "constructorArgsEmpty": true,
+   "runtime": "equal (immutables blanked)",
+   "ok": true
+  },
+  {
+   "name": "PqAccount (WOTS primary)",
+   "address": "0x29720d648e1b4fe22c59b4371e65086855cf1d27",
+   "tx": "0x0bdb13d19145eddf8ba3ea92d6916824af01e654f707ce43e09b20111dafaa04",
+   "txTo": null,
+   "createAddress": "0x29720d648e1b4fe22c59b4371e65086855cf1d27",
+   "addressMatchesCreate": true,
+   "creation": "equal",
+   "constructorArgs": {
+    "primary": {
+     "verifier": "0x0000000000000000000000000000000000000000",
+     "root": "0x682b1e467b7e84f1fdb7014ed042c48e28e79b359d2d689c8243388a06245e38",
+     "pubSeed": "0xbda6f5258a51c5d0c48142262bd0e6a8be35d66191ec41a56aab43e039e65b57"
+    },
+    "H": 8,
+    "backup": {
+     "verifier": "0x0000000000000000000000000000000000000000",
+     "root": "0x5e99688e3e36300586e912c666996a66c7276f48917befe07daf4f9927299e3c",
+     "pubSeed": "0x3d4cdc61fb57b69699a2db136ff837cac17e3a4a51fa28f80ef977b6d4d05912"
+    },
+    "BH": 4,
+    "recoveryDelay": 604800,
+    "entryPoint": "0x0000000071727de22e5e9d8baf0edac6f37da032"
+   },
+   "runtime": "equal (immutables blanked)",
+   "immutables": {
+    "H": "0000000000000000000000000000000000000000000000000000000000000008",
+    "BH": "0000000000000000000000000000000000000000000000000000000000000004",
+    "recoveryDelay": "0000000000000000000000000000000000000000000000000000000000093a80",
+    "entryPoint": "0000000000000000000000000000000071727de22e5e9d8baf0edac6f37da032"
+   },
+   "immutablesMatchArgs": true,
+   "ok": true
+  },
+  {
+   "name": "PqAccount (SLH-DSA primary)",
+   "address": "0xd9eac1e75e4f1fd701857dd4e40e4b9233c35e9d",
+   "tx": "0x8d43bbc25ce7bd9a551a3da8c92d22be202fee7ce3b612c61e06496b2b928e40",
+   "txTo": null,
+   "createAddress": "0xd9eac1e75e4f1fd701857dd4e40e4b9233c35e9d",
+   "addressMatchesCreate": true,
+   "creation": "equal",
+   "constructorArgs": {
+    "primary": {
+     "verifier": "0x92369002b381a9d5791282757926108c2199de3b",
+     "root": "0xc14db26ef210b690aeecb3725aede5d7c5e5cc07220b9b4ed97c627d88f891d7",
+     "pubSeed": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "H": 8,
+    "backup": {
+     "verifier": "0x0000000000000000000000000000000000000000",
+     "root": "0xa45e54917e804bb8fb9b49fb9a941d74f216553499c947966d46c5688997ecab",
+     "pubSeed": "0xd5c9f6b35fffdc2aaa004f171803c3cbd5c3b291cb513edf047873384c3aa579"
+    },
+    "BH": 4,
+    "recoveryDelay": 604800,
+    "entryPoint": "0x0000000071727de22e5e9d8baf0edac6f37da032"
+   },
+   "runtime": "equal (immutables blanked)",
+   "immutables": {
+    "H": "0000000000000000000000000000000000000000000000000000000000000008",
+    "BH": "0000000000000000000000000000000000000000000000000000000000000004",
+    "recoveryDelay": "0000000000000000000000000000000000000000000000000000000000093a80",
+    "entryPoint": "0000000000000000000000000000000071727de22e5e9d8baf0edac6f37da032"
+   },
+   "immutablesMatchArgs": true,
+   "ok": true
+  },
+  {
+   "name": "PqAccountT640 (src/variants)",
+   "address": "0x06c065f97c3519d3206cd257104819476b43b1a5",
+   "tx": "0xa917c3e1139347aa6d5099e062a2adfe3b3930afdb55d6a92fd449cd9998900c",
+   "txTo": null,
+   "createAddress": "0x06c065f97c3519d3206cd257104819476b43b1a5",
+   "addressMatchesCreate": true,
+   "creation": "equal",
+   "constructorArgs": {
+    "primary": {
+     "verifier": "0x0000000000000000000000000000000000000000",
+     "root": "0x457aa0a4a6fe0996465dbb7c79c14c1d931dc624873fe6836f7f249d4aa9d306",
+     "pubSeed": "0xaa226d33e734d333cfbb1d2abbc15ed5940aa811dbc2eeef0ead6acc33f2ca22"
+    },
+    "H": 8,
+    "backup": {
+     "verifier": "0x0000000000000000000000000000000000000000",
+     "root": "0x5e99688e3e36300586e912c666996a66c7276f48917befe07daf4f9927299e3c",
+     "pubSeed": "0x3d4cdc61fb57b69699a2db136ff837cac17e3a4a51fa28f80ef977b6d4d05912"
+    },
+    "BH": 4,
+    "recoveryDelay": 604800,
+    "entryPoint": "0x0000000071727de22e5e9d8baf0edac6f37da032"
+   },
+   "runtime": "equal (immutables blanked)",
+   "immutables": {
+    "H": "0000000000000000000000000000000000000000000000000000000000000008",
+    "BH": "0000000000000000000000000000000000000000000000000000000000000004",
+    "recoveryDelay": "0000000000000000000000000000000000000000000000000000000000093a80",
+    "entryPoint": "0000000000000000000000000000000071727de22e5e9d8baf0edac6f37da032"
+   },
+   "immutablesMatchArgs": true,
+   "ok": true
+  }
+ ]
+}

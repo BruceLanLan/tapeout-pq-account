@@ -1,0 +1,39 @@
+{
+ "chainId": 97,
+ "target": 640,
+ "account": "0x06c065f97c3519d3206cd257104819476b43b1a5",
+ "steps": {
+  "deploy": {
+   "tx": "0xa917c3e1139347aa6d5099e062a2adfe3b3930afdb55d6a92fd449cd9998900c",
+   "block": 146907930,
+   "gasUsed": 2935225,
+   "address": "0x06c065f97c3519d3206cd257104819476b43b1a5"
+  },
+  "direct": {
+   "tx": "0x4144d7c7095b3fdfed5c90c558a12c3def5b210c53c74f6f914f74f39ad383c0",
+   "block": 146908060,
+   "gasUsed": 162787,
+   "leaf": 0,
+   "calldataBytes": 2660,
+   "grindTries": 4155179,
+   "signSeconds": 48.57
+  },
+  "aa": {
+   "tx": "0x821931de67db9276bf3582a3979e3b0608877c0b5fae1a220f208d05688c11be",
+   "block": 146908099,
+   "gasUsed": 229444,
+   "leaf": 1,
+   "grindTries": 718655,
+   "signSeconds": 8.47
+  }
+ },
+ "baseline560": {
+  "direct": 172044,
+  "aa": 238743,
+  "deploy": 2935237
+ },
+ "saved": {
+  "direct": 9257,
+  "aa": 9299
+ }
+}

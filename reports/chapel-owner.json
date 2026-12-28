@@ -1,0 +1,102 @@
+{
+ "chainId": 97,
+ "account": "0x683aace22cf9b399d33c462623cd7de361fa391c",
+ "verifier": "0x92369002b381a9d5791282757926108c2199de3b",
+ "relayer": "0xaa50e3F62c818F4bB9355Eb9eE6697cf16b16d63",
+ "H": 8,
+ "date": "2026-12-24",
+ "spentWei": 758276100000000,
+ "steps": {
+  "deploy, accept": {
+   "tx": "0xea2c18460fdaea5d494c1569e12b046d73d4f4f892456c2da0ac103c78fcb619",
+   "gasUsed": 3014251,
+   "status": 1,
+   "result": "accepted",
+   "secondsToFinal": 85
+  },
+  "pay": {
+   "tx": "0x9efc37c4c9a6c36ce166872c39fd53dd6577b358c6e934f257fa7b6747044064",
+   "gasUsed": 172401,
+   "status": 1,
+   "result": "done",
+   "secondsToFinal": 11
+  },
+  "pay, two in one": {
+   "tx": "0x8f4e5666e1750de2c5bf22411d61173d6ac2e51cceacdd702f00a9574c3bb5f6",
+   "gasUsed": 167591,
+   "status": 1,
+   "result": "done",
+   "secondsToFinal": 11
+  },
+  "pay through ERC-4337": {
+   "tx": "0xbbed8656f9cc499bba666a90a9b3252ac51a751d79e241333545e539642ef51c",
+   "gasUsed": 239531,
+   "status": 1,
+   "result": "done",
+   "secondsToFinal": 11
+  },
+  "spend 12 of 19.6": {
+   "tx": "0x1ca353e17fe3cd16e6ca2afe1a6e362688fb4716fc7b4054474104b8b36648b8",
+   "gasUsed": 155427,
+   "status": 1,
+   "result": "done",
+   "secondsToFinal": 11
+  },
+  "spend 12 again": {
+   "tx": "0x5f5409d0ba91481235ee52cbe3b091946bff15dc588a4d182d0152d676dcc960",
+   "gasUsed": 155289,
+   "status": 1,
+   "result": "FAILED INSIDE",
+   "secondsToFinal": 11
+  },
+  "a thief's recovery": {
+   "tx": "0x22859aadf9533c4031aba4680fbbc76dee1272be72e820c933ca215b9b06a43a",
+   "gasUsed": 1153197,
+   "status": 1,
+   "result": "done",
+   "secondsToFinal": 11
+  },
+  "veto": {
+   "tx": "0x1d9b46cbd867991fc98507f2fcf902c5d6c368b7131067ed62d568aa7fc5e4eb",
+   "gasUsed": 196016,
+   "status": 1,
+   "result": "done",
+   "secondsToFinal": 12
+  },
+  "rotate": {
+   "tx": "0x9d364c86da2b4457ac4d51880b1ad895d80a08ceabfd588c779e4dc636ee4aa3",
+   "gasUsed": 327546,
+   "status": 1,
+   "result": "done",
+   "secondsToFinal": 11
+  },
+  "the new key pays": {
+   "tx": "0x870de45c46538a6ff58ce72f88bcecb295f58bc7a987f8295c17f0905afd8577",
+   "gasUsed": 155292,
+   "status": 1,
+   "result": "done",
+   "secondsToFinal": 11
+  },
+  "a second recovery": {
+   "tx": "0x4a6178bf20b802f1823de773426abd501abb9cf0106f069ea81075fe4a0aea5d",
+   "gasUsed": 1122958,
+   "status": 1,
+   "result": "done",
+   "secondsToFinal": 16
+  },
+  "pay, veto and rotate with one reserved leaf": {
+   "tx": "0x6582cebd362c9d22b82dfe9dba1d2c9fd6447a5e8fa63556c6ba52884aac22b9",
+   "gasUsed": 368756,
+   "status": 1,
+   "result": "done",
+   "secondsToFinal": 12
+  },
+  "the rest goes home": {
+   "tx": "0x04345f8c16fc3d847b4bf5d129956c1c6b10a7526ecab324b0101dc94916665b",
+   "gasUsed": 155184,
+   "status": 1,
+   "result": "done",
+   "secondsToFinal": 11
+  }
+ }
+}

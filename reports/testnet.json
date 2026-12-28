@@ -1,0 +1,71 @@
+{
+ "chainId": 97,
+ "entryPoint": "0x0000000071727De22E5E9d8BAf0edAc6f37da032",
+ "verifier": "0x92369002b381a9d5791282757926108c2199de3b",
+ "accounts": {
+  "wots": "0x29720d648e1b4fe22c59b4371e65086855cf1d27",
+  "slh": "0xd9eac1e75e4f1fd701857dd4e40e4b9233c35e9d"
+ },
+ "deployer": "0xaa50e3F62c818F4bB9355Eb9eE6697cf16b16d63",
+ "H": 8,
+ "BH": 4,
+ "steps": {
+  "deploy_verifier": {
+   "tx": "0x33044943d8ad9c12f85e265a7e860f9177e0c57d96a163868e0e6b2824afd156",
+   "block": 146856257,
+   "gasUsed": 314762,
+   "address": "0x92369002b381a9d5791282757926108c2199de3b"
+  },
+  "deploy_wots": {
+   "tx": "0x0bdb13d19145eddf8ba3ea92d6916824af01e654f707ce43e09b20111dafaa04",
+   "block": 146856276,
+   "gasUsed": 2935237,
+   "address": "0x29720d648e1b4fe22c59b4371e65086855cf1d27"
+  },
+  "deploy_slh": {
+   "tx": "0x8d43bbc25ce7bd9a551a3da8c92d22be202fee7ce3b612c61e06496b2b928e40",
+   "block": 146856297,
+   "gasUsed": 2957964,
+   "address": "0xd9eac1e75e4f1fd701857dd4e40e4b9233c35e9d"
+  },
+  "wots_direct": {
+   "tx": "0xfb209f679453208e11777cf81d31b9c8251384dfe5c3672f030a4e99a3689d6e",
+   "block": 146856324,
+   "gasUsed": 172044,
+   "leaf": 0,
+   "calldataBytes": 2660,
+   "replayReverted": true,
+   "replayError": "{'code': 3, 'message': 'execution reverted', 'data': '0x31a496a3'}"
+  },
+  "wots_4337": {
+   "tx": "0x9f9b6379a2a7d618fccf43ed76893cdfd39e7d63bb35f16ab0e26fe79fd41c25",
+   "block": 146856361,
+   "gasUsed": 238743,
+   "leaf": 1,
+   "userOpSignatureBytes": 2496,
+   "handleOpsCalldataBytes": 3236,
+   "verificationGasLimit": 250000,
+   "accountPaid": 152085900000000
+  },
+  "slh_direct": {
+   "tx": "0xc9e540f972b631b906c6c6c82e52a7e1eee0ba506d03e17305d3f2aa651afd9e",
+   "block": 146856398,
+   "gasUsed": 942767,
+   "leaf": 0,
+   "calldataBytes": 8228,
+   "replayReverted": true,
+   "replayError": "{'code': 3, 'message': 'execution reverted', 'data': '0x31a496a3'}"
+  },
+  "slh_4337": {
+   "tx": "0x5e0f4088a554d0234481a904ba8806da0837d81dde1240a83f6e6faa15375ce9",
+   "block": 146856449,
+   "gasUsed": 1040736,
+   "leaf": 1,
+   "userOpSignatureBytes": 8050,
+   "handleOpsCalldataBytes": 8804,
+   "verificationGasLimit": 1400000,
+   "accountPaid": 267085900000000
+  }
+ },
+ "explorer": "https://testnet.bscscan.com/tx/"
+}

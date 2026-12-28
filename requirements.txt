@@ -1,0 +1,10 @@
+# The packages the scripts import themselves, as installed with Python 3.9.6 on 2026-12-25. For reading.
+# Install from requirements.lock instead: it also fixes the packages these pull in, with hashes.
+#   python3 -m pip install --require-hashes -r requirements.lock
+eth-hash[pycryptodome]==0.7.1
+pycryptodome==3.23.0
+eth-abi==5.2.0
+eth-account==0.13.7
+eth-utils==5.3.1           # also pulled in by eth-account; imported directly by three scripts
+rlp==4.1.0                 # also pulled in by eth-account; used directly by scripts/p8141_floor.py
+ckzg==2.1.7

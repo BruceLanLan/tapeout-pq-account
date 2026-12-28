@@ -1,0 +1,100 @@
+{
+ "chainId": 97,
+ "entryPoint": "0x0000000071727De22E5E9d8BAf0edAc6f37da032",
+ "sourceCommit": "a3fafde",
+ "verifier": "0x92369002b381a9d5791282757926108c2199de3b",
+ "accounts": {
+  "wots": "0x4d49Fb845f8639872BAbaE1d11F646DF82D1fa0a",
+  "slh": "0xF6230F073dD45e9912850c32F24D4200E5Bf2a28",
+  "t640": "0x178732F338Ed17C050a5C4b8093aC8AEd4f05fe5"
+ },
+ "deployer": "0xaa50e3F62c818F4bB9355Eb9eE6697cf16b16d63",
+ "H": 8,
+ "BH": 4,
+ "recoveryDelay": 259200,
+ "note": "replaces the R2-1 accounts of reports/testnet.json / testnet-t640.json for new work",
+ "steps": {
+  "deploy_wots": {
+   "tx": "0x682e12e7a6c99bcda32eba155e15de058b07eb13110856e51156e77278ca3a83",
+   "block": 147517168,
+   "gasUsed": 2991475,
+   "address": "0x4d49Fb845f8639872BAbaE1d11F646DF82D1fa0a",
+   "backupRoot": "f7439c615fbb88479a59086ed1fde14d616ac27c60929ce8821a3b136fb78779",
+   "contract": "PqAccount",
+   "recoveryDelay": 259200
+  },
+  "deploy_slh": {
+   "tx": "0xe8b31035f401283dae93a7909bdc8979ba5e9a12a47080f6704ead03e331dd65",
+   "block": 147517189,
+   "gasUsed": 3014202,
+   "address": "0xF6230F073dD45e9912850c32F24D4200E5Bf2a28",
+   "backupRoot": "f6bf875b2f39ce88c075c1dc64c9dcb408cb3fdcd225faf44c05eb3c6e6aae30",
+   "contract": "PqAccount",
+   "recoveryDelay": 259200
+  },
+  "deploy_t640": {
+   "tx": "0x574af71cdc304273578dc8cc7ff8bf217a49785b0e9a6c41f7bad00a52f0c8a5",
+   "block": 147517204,
+   "gasUsed": 2991475,
+   "address": "0x178732F338Ed17C050a5C4b8093aC8AEd4f05fe5",
+   "backupRoot": "6b18f4ebc5f8757ee9b6e4f278527bbd28c243f9b4a37138b8b1bbae6c63b872",
+   "contract": "PqAccountT640",
+   "recoveryDelay": 259200
+  },
+  "wots_direct": {
+   "tx": "0x1b8014766cf2873cb183b7db40d98beb18bbcfa99e876d06dede3743f32a0f90",
+   "block": 147517232,
+   "gasUsed": 172437,
+   "leaf": 0,
+   "calldataBytes": 2660,
+   "replayReverted": true,
+   "replayError": "{'code': 3, 'message': 'execution reverted', 'data': '0x31a496a3'}"
+  },
+  "wots_4337": {
+   "tx": "0xf3d998be471076ab68d416d788aabb21088305aabb6b0ede3673c454ab78744b",
+   "block": 147517255,
+   "gasUsed": 239402,
+   "leaf": 1,
+   "userOpSignatureBytes": 2496,
+   "verificationGasLimit": 250000,
+   "accountPaid": 152085900000000
+  },
+  "slh_direct": {
+   "tx": "0x27f8afc65840ee3c21b04179dfbb4d36f3a94c300e7e351c175526e2fe4bf49a",
+   "block": 147517283,
+   "gasUsed": 960974,
+   "leaf": 0,
+   "calldataBytes": 8228,
+   "replayReverted": true,
+   "replayError": "{'code': 3, 'message': 'execution reverted', 'data': '0x31a496a3'}"
+  },
+  "slh_4337": {
+   "tx": "0xb0a0ce7b3e61cbdc774735d7e62d0f9795cbe3bb4bebd9e605ccf963ddad0258",
+   "block": 147517315,
+   "gasUsed": 1077218,
+   "leaf": 1,
+   "userOpSignatureBytes": 8050,
+   "verificationGasLimit": 1400000,
+   "accountPaid": 267085900000000
+  },
+  "t640_direct": {
+   "tx": "0x5c22f5ee277525cfc83008eab0aced39d3fa374a9a656b72b10487f84edf71d8",
+   "block": 147517338,
+   "gasUsed": 163159,
+   "leaf": 0,
+   "calldataBytes": 2660,
+   "replayReverted": true,
+   "replayError": "{'code': 3, 'message': 'execution reverted', 'data': '0x31a496a3'}"
+  },
+  "t640_4337": {
+   "tx": "0xe256e6b491d913b99cfe97aad8cdff2ab3fb7c2339b65082ad849b18c4ae30f6",
+   "block": 147517374,
+   "gasUsed": 230298,
+   "leaf": 1,
+   "userOpSignatureBytes": 2496,
+   "verificationGasLimit": 250000,
+   "accountPaid": 152085900000000
+  }
+ },
+ "explorer": "https://testnet.bscscan.com/tx/"
+}
