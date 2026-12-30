@@ -86,9 +86,9 @@ def _read(path: str, passphrase: str, kind: str, size: int):
     try:
         with open(path) as f:
             d = json.load(f)
-        ct = bytes.fromhex(d.pop("secret"))
-        if d["format"] != FORMAT or d["kind"] != kind:
+        if not isinstance(d, dict) or d.get("format") != FORMAT or d.get("kind") != kind:
             raise BadKeyFile(f"{path} is not a {kind} file of this format")
+        ct = bytes.fromhex(d.pop("secret"))
         c = AES.new(_key(passphrase, bytes.fromhex(d["salt"])), AES.MODE_GCM, nonce=bytes.fromhex(d["nonce"]), mac_len=16)
         c.update(_head(d))
         secret = c.decrypt_and_verify(ct[:-16], ct[-16:])

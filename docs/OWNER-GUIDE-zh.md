@@ -18,10 +18,10 @@
 | 签名文件夹 | 只在签名电脑上。不同步，不拷贝着用 | 用备份钥匙恢复，要等完等待期 | 里面的钥匙是加密的。按“日常钥匙文件被偷”处理 |
 | 日常钥匙文件 `keys/kN.key` | 签名文件夹里；另拷一份到 U 盘甲 | 文件夹还完好：从 U 盘放回原处就能用。文件夹也没了：**只有这个文件不能再签名**，用备份钥匙恢复 | 见第 2 节 |
 | 日常钥匙的口令 | 写在纸上，和 U 盘甲分开放 | 等于日常钥匙丢了：用备份钥匙恢复 | 和钥匙文件一起被偷：小偷可以转走一切 |
-| 备份种子文件 | 只在 U 盘乙，离线，和 U 盘甲放在不同的地方 | 现在还能付款，但失去了最后的退路。马上搬到新账户 | 小偷要有口令才能用。马上搬到用**新种子**的新账户 |
+| 备份种子文件 | U 盘乙，再加另一个离线 U 盘，放在两个地方；都不和 U 盘甲放在一起 | 现在还能付款，但失去了最后的退路。马上搬到新账户 | 小偷要有口令才能用。马上搬到用**新种子**的新账户 |
 | 备份种子的口令 | 写在纸上，和 U 盘乙分开放。要和日常钥匙的口令不同 | 等于种子丢了 | 和种子文件一起被偷：小偷可以发起恢复，你要在等待期内否决并搬走 |
 | `account.json` | 签名文件夹里；另拷一份到两个 U 盘。没有秘密 | 换电脑恢复时要用它 | 别人能知道哪个账户是你的，动不了钱 |
-| 这个工具的一份拷贝，和付手续费地址的私钥 | 另拷到 U 盘甲（整个仓库文件夹，**不是**签名文件夹）；私钥写在纸上，放在别处 | 换电脑时装不了工具，或者签好了发不出去 | 付手续费的币会丢，动不了账户 |
+| 这个工具的一份拷贝，和付手续费地址的私钥 | 另拷到 U 盘乙，和备份种子放在一起（整个仓库文件夹，**不是**签名文件夹）；私钥写在纸上，放在别处 | 换电脑时装不了工具，或者签好了发不出去 | 付手续费的币会丢，动不了账户 |
 | 恢复卡 | 打印出来，和纸上的口令分开放。没有秘密 | 用 `card` 再打印。电脑和 `account.json` 都没了，就只能靠它 | 同上 |
 
 **日常钥匙和备份种子都没了（或者两个口令都忘了），账户里的一切永远拿不回来。** 没有人能帮忙。
@@ -51,7 +51,7 @@ python3 scripts/owner.py evacuate --to 0x安全地址
 python3 scripts/owner.py veto --pending 0x告警里的新根
 ```
 1. `status` 告诉你还剩多少时间、能不能否决。
-2. **能马上搬：** 先 `evacuate` 搬走资产。代币要一个个列出来：加 `--token 0x代币地址`，可以写多次。
+2. **能马上搬：** 先 `evacuate` 搬走资产。代币、电路和晶体管都要一个个列出来，没列的不会搬：代币加 `--token 0x代币地址`，电路加 `--nft 0x合约:编号`，晶体管加 `--erc1155 0x合约:编号`，都可以写多次。**平时就把这一整行写好，放在恢复卡旁边**，出事时没有时间慢慢找编号。
 3. **不能马上搬：** 先 `veto`，确认“成了”，再搬。以后用**新的备份种子**开一个新账户（第 5 节“全部搬走”）。
 4. **不能否决了：** 不要试否决，在到期之前搬走。
 5. 告诉别人不要再往旧地址付款。否决成了以后，`status` 会一直提醒备份钥匙已经泄露，监控还会每 6 小时报一次，因为链上的记录变了。旧账户还要留着看的，移走旧的基准文件，重做 `watch` 的第 1 步。
@@ -91,7 +91,12 @@ python3 scripts/owner.py rotate --stolen
 它把不是这里签的操作一笔笔列出来问你，再问文件夹是不是恢复或拷贝来的、别处还有没有一份。全都“不是、没有”，才输入 `no`。然后用留着应急的最后一片叶子换掉钥匙，**只能签这一次**，24 小时内有效。它要两个能查历史记录（`eth_getLogs`）的 RPC，很多免费的不行，说查不到就用 `--rpc` 换。马上发，手续费给高；没进区块就再运行一次，它给出同一份，重发。`landed` 说“成了”以后，用新钥匙 `evacuate`：小偷留下的代币授权，换钥匙取消不了。这台电脑可能被人控制过，这里也只能在它上面换（文件夹不能拷走），所以换好要立刻搬走。小偷先换了钥匙，或者它没成，就只剩 `recover`（第 5 节），它挡不住等待期里的转账。
 
 ### 电脑没了
-在新电脑上放好这个工具，装 Python 包、OpenSSL 和 `cast`，付手续费的私钥照纸上的输入（第 3 节第 1 步）。**不用等 `forge build`**，`doctor.py` 说缺编译结果也可以先恢复。插上 U 盘乙：
+**要有四样东西：** 恢复卡或 `account.json`，加密的种子文件 `seed.json`（U 盘乙），纸上的种子口令，一个有 BNB 的付手续费地址和它的私钥。**只有纸上的口令、没有 `seed.json`，恢复不了**：种子只存在那个文件里，纸上没有。
+
+1. 放好这个工具：用另存的那份，或从 https://github.com/BruceLanLan/tapeout-pq-account 下载。
+2. 照第 3 节第 1 步装 Python 包、OpenSSL 和 `cast`，把付手续费的私钥放进 `cast`。**不用 `forge build`。**
+3. 运行 `python3 scripts/doctor.py --recover --state ~`，最后一行是 `Ready.` 再往下走。
+4. 插上 U 盘乙：
 ```
 python3 scripts/owner.py recover --from /Volumes/USB/account.json --account ~/tapeout-pq-owner --backup-file /Volumes/USB/seed.json --new-backup 1
 ```
@@ -115,13 +120,23 @@ python3 scripts/owner.py recover --backup-file /Volumes/USB/seed.json --new-back
 ## 3. 开户，一步一步
 下面的例子用 BSC 测试网（链 ID 97）。整个过程可以中断：再运行同一条命令，会接着做。
 
-**第 1 步，准备电脑。** 新电脑也从这里开始。
+**第 1 步，准备电脑。** 新电脑也从这里开始。先装三样：
+- Python 3.9 以上。macOS 上第一次运行 `python3`，系统会提示安装命令行工具，装它就有了。
+- OpenSSL 3.5 以上。**macOS 自带的不行**（那是 LibreSSL）；有 Homebrew 就 `brew install openssl`。装在别处的，用环境变量 `OPENSSL` 指出位置。
+- [Foundry](https://book.getfoundry.sh/)，里面有 `forge` 和 `cast`。
+
 ```
 python3 -m pip install --require-hashes -r requirements.lock
 forge build
 python3 scripts/doctor.py --state ~
 ```
-`doctor.py` 只检查，不改东西。它看 Python 包、OpenSSL（要 3.5 以上，恢复那天必须有）、`forge`、合约的编译结果，和放签名文件夹的硬盘。最后一行是 `Ready.` 才往下走。付手续费的地址先放进 `cast`：`cast wallet import 付款账户名 --interactive`，它会自己问私钥。
+`doctor.py` 只检查，不改东西。它看 Python 包、OpenSSL（要 3.5 以上，恢复那天必须有）、`forge`、合约的编译结果，和放签名文件夹的硬盘。最后一行是 `Ready.` 才往下走。付手续费的地址要**新建一个，只放测试币**，绝不要用 TapeOut 旧钱包的私钥或助记词。先放进 `cast`：`cast wallet import 付款账户名 --interactive`，它会自己问私钥。
+
+第一行报 `externally-managed-environment`（Homebrew 的 Python 会这样），就先建一个单独的环境，以后每次开新终端都先运行第二行：
+```
+python3 -m venv ~/tapeout-pq-venv
+source ~/tapeout-pq-venv/bin/activate
+```
 
 **第 2 步，生成钥匙。** 插上 U 盘乙。
 ```
@@ -189,7 +204,7 @@ python3 scripts/owner.py pay 0x收款地址 0.5
 python3 scripts/owner.py landed 0x交易哈希
 ```
 1. `status` 不用口令。它说账户怎样，下一步该做什么。看到“！！”就是出事了：有人发起恢复，恢复被否决过，或者链上的日常钥匙不是你这把。但钥匙文件被人抄走，它看不出来。
-2. `pay` 先显示要签什么。核对地址和金额，输入 `yes`，再输入口令。付代币加 `--token 0x代币地址`。
+2. `pay` 先显示要签什么。核对地址和金额，输入 `yes`，再输入口令。付代币加 `--token 0x代币地址`。转一个电路 NFT：`pay 0x收款地址 1 --nft 0x合约:编号`；转晶体管（ERC-1155）：`pay 0x收款地址 个数 --erc1155 0x合约:编号`。收款的合约不收 NFT，工具会拒绝签。
 3. 核对“内容：”那一行是不是你要做的，再运行它打印的那行 `cast send …`，把 `你的付款账户名` 换成你的。从输出里拷 `transactionHash`，用 `landed` 问结果。
 
 > **交易状态显示“成功”，钱也可能根本没动。** 账户里面的那一步失败时，区块浏览器和 `cast` 照样显示成功（`status 1`）。只相信 `landed`。
@@ -236,12 +251,13 @@ python3 scripts/owner.py finalize
 **全部搬走：** 先开新账户，再搬。
 ```
 python3 scripts/owner.py init --account ~/tapeout-pq-new --chain 97 --rpc https://a.example --rpc https://b.example --backup-file /Volumes/USB2/seed2.json
-python3 scripts/owner.py evacuate --to 0x新账户地址 --token 0x代币地址
+python3 scripts/owner.py evacuate --to 0x新账户地址 --token 0x代币地址 --nft 0x电路合约:12,34 --erc1155 0x晶体管合约:0,1
 ```
 - 新账户的 `deploy-data`、`accept` 也都加 `--account ~/tapeout-pq-new`。验收通过才能搬。
-- `evacuate` 每样资产签一笔。**按打印的顺序一笔一笔发**：后面的先上链，前面的就作废了。没有用 `--token` 列出的代币不会搬。
+- `evacuate` 每样资产签一笔。**按打印的顺序一笔一笔发**：后面的先上链，前面的就作废了。没有列出的代币、NFT 不会搬，工具不会替你找。
+- 电路用 `--nft 合约:编号`，晶体管用 `--erc1155 合约:编号`（每个编号搬全部数量），几个编号用逗号隔开，都可以写多次。每个编号是一笔，用一片叶子。有一个搬不动，其余的照样签，最后列出没搬的。主处理器的电路合约是 `0xb1024b89886b9a34aa4ff5f31c411d708b20a14c`，它的晶体管是 `0xcc42ba5de07f01b472a5b14cf45abcca79eb8087`（0 是 NAND，1 是 LATCH）。这两个是 BSC 主网地址，只供以后参考；测试网演练要换成测试网的合约。挖矿中的电路可以直接搬，没领的奖励跟着电路走。
 - **搬完以后：** （1）把 `export TAPEOUT_PQ_ACCOUNT=~/tapeout-pq-new` 加进 `~/.zshrc`，开一个新终端，运行 `status`，看第一行是不是新账户。不加，告警里的命令会去动旧账户。（2）给新账户装监控。（3）打印新的恢复卡，**销毁旧卡**。
-- 这个工具不处理 NFT、授权、质押和别人合约里的存款，要自己列清楚，见 [MIGRATION-zh.md](MIGRATION-zh.md)。
+- 这个工具不处理授权、质押和别人合约里的存款，要自己列清楚，见 [MIGRATION-zh.md](MIGRATION-zh.md)。
 
 ### 小偷有日常钥匙时，什么没有用
 | 做法 | 为什么挡不住 |
@@ -305,7 +321,7 @@ python3 scripts/owner_selftest.py
 - 不支持 ERC-4337 付款、工厂部署的账户，和别的钥匙类型。
 
 ## 附录：2026-12-24 在 BSC 测试网上的实测
-用的是 `scripts/chapel_owner_run.py`，它直接调用 `owner_v6.py` 的函数，没有经过 `owner.py`。测试币，用完即弃的钥匙，两个不同运营方的公共 RPC。账户 `0x683aace22cf9b399d33c462623cd7de361fa391c`，数据 [reports/chapel-owner.json](../reports/chapel-owner.json)。表里的 `done` 就是“成了”，`FAILED INSIDE` 就是“里面失败了”。
+用的是 `scripts/chapel_owner_run.py`（没有放进公开版，只能当作记录），它直接调用 `owner_v6.py` 的函数，没有经过 `owner.py`。测试币，用完即弃的钥匙，两个不同运营方的公共 RPC。账户 `0x683aace22cf9b399d33c462623cd7de361fa391c`，数据 [reports/chapel-owner.json](../reports/chapel-owner.json)。表里的 `done` 就是“成了”，`FAILED INSIDE` 就是“里面失败了”。
 
 | 步骤 | gas | 结果 | 交易 |
 |---|---|---|---|

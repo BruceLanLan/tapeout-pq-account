@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -60,10 +61,21 @@ def word(s) -> int:
     return int.from_bytes(hx(s), "big")
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a 3xx: another server would answer in the name of this one. It is an error."""
+    def http_error_302(self, req, fp, code, msg, headers):
+        raise urllib.error.URLError(f"{urllib.parse.urlsplit(req.full_url).hostname} sends us to another address (HTTP {code}); not followed")
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302       # Python 3.9 knows no 308
+
+
+OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def rpc(url, method, params):
     req = urllib.request.Request(url, json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode(),
                                  {"Content-Type": "application/json", "User-Agent": "pq-accept/1"})
-    r = json.load(urllib.request.urlopen(req, timeout=30))
+    r = json.load(OPENER.open(req, timeout=30))
     if "error" in r:
         raise RuntimeError(f"{method}: {r['error']}")
     return r["result"]

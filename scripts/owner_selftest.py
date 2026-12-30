@@ -3,7 +3,7 @@
 and the command in the alert run as they are. "journey": open, pay, a failure inside, a thief, a rotation, a lost state, a
 lost computer. "kills": the program is killed at each step of rotate and recover, then started again. "stolen": a thief has
 used the everyday key, or copies the owner's recovery; and two accounts. "evict": the backup key is
-stolen, the everyday key is not. "evict2" is the other half of its kills. Three at a time. At the end all output and every file is searched for the seeds and passphrases.
+stolen, the everyday key is not. "evict2" is the other half of its kills. "nft": ERC-721 and ERC-1155 out of the account. Three at a time. At the end all output and every file is searched for the seeds and passphrases.
 Usage: python3 scripts/owner_selftest.py   (needs forge build, anvil, cast, OpenSSL >= 3.5). TEST keys, about 10 minutes."""
 import glob, http.server, json, os, pty, re, select, shlex, shutil, signal, site, socket, stat, subprocess, sys, tempfile, threading, time  # noqa: E401
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -18,7 +18,7 @@ if len(sys.argv) == 1:
     part = lambda x: subprocess.Popen([sys.executable, "-W", "ignore", __file__, x])  # noqa: E731
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(3) as pool:                                            # three at a time: each part uses a core
-        sys.exit(max(pool.map(lambda x: abs(part(x).wait()), ("stolen", "evict", "journey", "kills", "evict2"))))
+        sys.exit(max(pool.map(lambda x: abs(part(x).wait()), ("stolen", "evict", "journey", "kills", "evict2", "nft"))))
 PART, OWNER = sys.argv[1], os.path.join(HERE, "owner.py")
 HOOK, H, CID = "TAPEOUT_PQ_TEST_31337_PASSPHRASES", 4, 31337
 W = {"k": "everyday one two three four", "k2": "second key five six seven", "b": "backup seed eight nine ten", "b2": "another seed eleven twelve"}
@@ -304,6 +304,13 @@ def delay_over(addr):
     ok(get("readyAt") < time.time(), "the delay is over")
 
 
+def token():
+    """A coin with 6 decimals; the account has 7.5 of it."""
+    A.rpc(url, "anvil_setCode", [TOKEN, "0x" + "5f3560e01c" + "8063313ce56714602a57" + "806370a0823114603357" + "8063a9059cbb14603c57" + "5f5ffd" + "00" * 4
+                                 + "5b60065f5260205ff3" + "5b5f545f5260205ff3" + "5b6024355f54035f5560015f5260205ff3"])
+    A.rpc(url, "anvil_setStorageAt", [TOKEN, "0x" + "00" * 32, "0x" + (7_500_000).to_bytes(32, "big").hex()])
+
+
 def journey():
     # ---- a calm day
     HOME_ = HOME
@@ -541,9 +548,7 @@ def journey():
 
     # ---- the assets out, while a second recovery is pending
     evil = thief(seed, "thief2")
-    A.rpc(url, "anvil_setCode", [TOKEN, "0x" + "5f3560e01c" + "8063313ce56714602a57" + "806370a0823114603357" + "8063a9059cbb14603c57" + "5f5ffd" + "00" * 4
-                                 + "5b60065f5260205ff3" + "5b5f545f5260205ff3" + "5b6024355f54035f5560015f5260205ff3"])
-    A.rpc(url, "anvil_setStorageAt", [TOKEN, "0x" + "00" * 32, "0x" + (7_500_000).to_bytes(32, "big").hex()])
+    token()
     own("pay", SHOP, "0.01", "--pending", hex(evil), secrets=new)
     other = liar(lambda m, p: {"result": "0x" + (7_500_001).to_bytes(32, "big").hex()} if m == "eth_call" and p[0].get("to") == TOKEN and p[0]["data"].startswith("0x70a08231") else None)
     t = own("evacuate", "--token", TOKEN, "--token", "0x" + "77" * 20, *three(urls[0], other), code=1, secrets=new,
@@ -587,7 +592,8 @@ def journey():
     own(*base, home=home2, code=2, has="--new-backup 1")
     own(*base, "--no-backup", home=home2, code=1, stdin="yes\nyes\n", has=("永远拿不回来", "没有得到确认"))
     ok(not glob.glob(home2 + "/tapeout-pq-owner/keys/*"), "no key before the sentence is typed")
-    own(*base, "--new-backup", "1", home=home2, code=1, secrets=words(backup=WRONG), has="口令不对")
+    out = own(*base, "--new-backup", "1", home=home2, code=1, secrets=words(backup=WRONG), has="口令不对")
+    ok(-1 < out.find("你自己的监控也会报警") < out.find("将要签名"), "his own monitor will raise the alarm: said before the yes")
     home3 = os.path.join(TMP, "home3")
     os.makedirs(home3)
     there = home3 + "/tapeout-pq-owner"                      # the old folder is still in the default place: what is printed must not open that one
@@ -805,6 +811,15 @@ def stolen():
     for cmd in (("pay", SHOP, "0.1"), ("evacuate",), ("rotate",), ("evacuate", "--to", SAFE)):
         own(*cmd, code=1, has=("rotate --stolen", "没有签任何东西"))
     own("landed", first, code=1, has=("不是这个文件夹签的", "rotate --stolen"))
+    out = own("card", has=("evacuate --to 安全地址 --token 代币合约 --nft 电路合约:编号,编号 --erc1155 晶体管合约:编号,编号", "要搬走的资产（自己填", "编号 ____"))
+    ok("完整地址" not in out and out.count(urls[0]) == 2, "an RPC address without a path is printed whole")
+    keep_, d_ = open(folder + "/account.json").read(), acct()
+    with open(folder + "/account.json", "w") as f:
+        json.dump({**d_, "rpcs": [urls[0], "https://rpc.example/v2/my-access-key"]}, f)
+    out = own("card", has=("第 2 个：rpc.example，完整地址：____", "可能带着你的访问密钥，所以没有印出来", f"--rpc {urls[0]} --rpc 第2个RPC的完整地址 ", "不能照这几个字输入"))
+    ok("my-access-key" not in out and "你的RPC地址" not in out, "the key in an RPC address is not printed, and the paper says what is missing")
+    with open(folder + "/account.json", "w") as f:
+        f.write(keep_)
     own("card", has=("rotate --stolen", "没被人控制过", "普通钱包"))
     own("restored", has="rotate --stolen")
     for stdin, says in (("yes\n", "看第 3 种"), ("no\nyes\n", "看第 3 种"), ("no\nno\nyes\n", "从备份恢复过"), ("no\nno\nno\nyes\n", "第二份文件夹"), ("no\nno\nno\nno\nno\n", "没有得到确认"), ("", "没有确认是失窃")):
@@ -1164,7 +1179,8 @@ def evict():
         ok("你自己发起的恢复正在等待" not in out and "finalize" not in out, "status does not call it the owner's")
         own("finalize", code=1, has=(bad, "veto --pending"))
         at_ = files()
-        own(*base, code=1, stdin="no\n", has=(f"有一个不是你的恢复在等待（新根 0x{root:064x}，新备份根 0x{his:064x}）", "不是写错", "没有得到确认"))
+        out = own(*base, code=1, stdin="no\n", has=(f"有一个不是你的恢复在等待（新根 0x{root:064x}，新备份根 0x{his:064x}）", "不是写错", "没有得到确认"))
+        ok(-1 < out.find("你自己的监控也会报警") < out.find("将要签名"), "evict: his own monitor will raise the alarm, said before the yes")
         ok(files() == at_, "nothing signed")
         if alone:                                                                 # a veto alone, as status offers; evict afterwards
             settled(own("veto", "--pending", hex(root), has=bad), has="恢复被否决了")
@@ -1213,6 +1229,137 @@ def evict():
     kills_()
 
 
+def asm(text):
+    """A small assembler, so that the two contracts below need no compiler. A number is pushed, `name:` is a place to jump to, `@name` pushes it."""
+    ops = dict(stop=0, add=1, sub=3, lt=0x10, eq=0x14, iszero=0x15, **{"or": 0x17}, shl=0x1b, shr=0x1c, caller=0x33, calldataload=0x35, extcodesize=0x3b,
+               mload=0x51, mstore=0x52, sload=0x54, sstore=0x55, jump=0x56, jumpi=0x57, gas=0x5a, dup1=0x80, dup2=0x81, call=0xf1, **{"return": 0xf3}, revert=0xfd)
+    out, at, use = bytearray(), {}, []
+    for w in re.sub(r"#.*", "", text).split():
+        if w.endswith(":"):
+            at[w[:-1]] = len(out)
+            out.append(0x5b)
+        elif w.startswith("@"):
+            use.append((len(out) + 1, w[1:]))
+            out += b"\x61\0\0"
+        elif w in ops:
+            out.append(ops[w])
+        else:
+            v = int(w, 0)
+            k = max(1, (v.bit_length() + 7) // 8)
+            out += bytes([0x5f + k]) + v.to_bytes(k, "big")
+    for k, name in use:
+        out[k:k + 2] = at[name].to_bytes(2, "big")
+    return "0x" + out.hex()
+
+
+# ERC-721: the owner of an id is in slot id. 800: says yes and moves nothing. 900: frozen. The plain transferFrom does not ask the recipient
+ERC721 = asm("""0 calldataload 224 shr
+  dup1 0x6352211e eq @owner jumpi   dup1 0x42842e0e eq @safe jumpi   dup1 0x23b872dd eq @plain jumpi   no: 0 0 revert
+  owner: 4 calldataload sload dup1 iszero @no jumpi 0 mstore 32 0 return
+  plain: 0 @move jump
+  safe: 1
+  move: 0x44 calldataload 800 eq @end jumpi   0x44 calldataload 900 eq @no jumpi
+    0x44 calldataload sload caller eq iszero @no jumpi   4 calldataload caller eq iszero @no jumpi
+    0x24 calldataload 0x44 calldataload sstore
+    iszero @end jumpi   0x24 calldataload extcodesize iszero @end jumpi
+    0x150b7a02 224 shl 0 mstore  caller 4 mstore  4 calldataload 0x24 mstore  0x44 calldataload 0x44 mstore  0x80 0x64 mstore  0 0x84 mstore
+    32 0 0xa4 0 0 0x24 calldataload gas call iszero @no jumpi   0 mload 0x150b7a02 224 shl eq iszero @no jumpi
+  end: stop""")
+# ERC-1155: the balance is in slot address << 40 | id
+ERC1155 = asm("""0 calldataload 224 shr
+  dup1 0x00fdd58e eq @balance jumpi   dup1 0xf242432a eq @safe jumpi   no: 0 0 revert
+  balance: 4 calldataload 40 shl 0x24 calldataload or sload 0 mstore 32 0 return
+  safe: 4 calldataload caller eq iszero @no jumpi
+    0x64 calldataload 4 calldataload 40 shl 0x44 calldataload or sload lt @no jumpi
+    0x64 calldataload 4 calldataload 40 shl 0x44 calldataload or sload sub  4 calldataload 40 shl 0x44 calldataload or sstore
+    0x64 calldataload 0x24 calldataload 40 shl 0x44 calldataload or sload add  0x24 calldataload 40 shl 0x44 calldataload or sstore
+    0x24 calldataload extcodesize iszero @end jumpi
+    0xf23a6e61 224 shl 0 mstore  caller 4 mstore  4 calldataload 0x24 mstore  0x44 calldataload 0x44 mstore  0x64 calldataload 0x64 mstore  0xa0 0x84 mstore  0 0xa4 mstore
+    32 0 0xc4 0 0 0x24 calldataload gas call iszero @no jumpi   0 mload 0xf23a6e61 224 shl eq iszero @no jumpi
+  end: stop""")
+
+
+def nft():
+    addr, _ = open_account(HOME)
+    safe, _ = open_account(TMP + "/home2")                                        # another account of this kind: it takes NFTs, by its own code
+    circ, trans, other = "0x" + "c1" * 20, "0x" + "e1" * 20, "0x" + "99" * 20
+    put = lambda at, slot, v: A.rpc(url, "anvil_setStorageAt", [at, f"0x{slot:064x}", f"0x{v:064x}"])  # noqa: E731
+    slot = lambda at, k: int(A.rpc(url, "eth_getStorageAt", [at, hex(k), "latest"]), 16)  # noqa: E731
+    owns, count = lambda i: f"0x{slot(circ, i):040x}", lambda who, i: slot(trans, int(who, 16) << 40 | i)
+    A.rpc(url, "anvil_setCode", [circ, ERC721])
+    A.rpc(url, "anvil_setCode", [trans, ERC1155])
+    token()
+    for i in (1, 2, 3, 4, 800, 900, *range(10, 18)):
+        put(circ, i, int(addr, 16))
+    put(circ, 99, int(other, 16))
+    for i, k in ((0, 10), (1, 5)):
+        put(trans, int(addr, 16) << 40 | i, k)
+    c_, t_ = lambda ids: f"{circ}:{ids}", lambda ids: f"{trans}:{ids}"
+
+    # ---- refused before anything is signed
+    at = state()
+    for args, code, says in (((SHOP, "1", "--nft", c_(99)), 1, "现在的主人是 " + other), ((SHOP, "1", "--nft", c_(98)), 1, "查不到编号 98"), ((SHOP, "2", "--nft", c_(1)), 2, "只有 1 个"),
+                             ((SHOP, "1", "--nft", c_("1,2")), 2, "一次只转一样"), ((SHOP, "1", "--nft", c_(1), "--token", TOKEN), 2, "一次只转一样"),
+                             ((SHOP, "1", "--nft", c_("1;2")), 2, "写得不对"), ((SHOP, "1", "--nft", circ), 2, "写得不对"), ((SHOP, "1", "--nft", c_(1 << 256)), 2, "写得不对"),
+                             ((REVERTER, "1", "--nft", c_(1)), 1, "会失败"), ((SHOP, "1", "--nft", c_(900)), 1, "会失败"), ((REVERTER, "1", "--erc1155", t_(0)), 1, "会失败"),
+                             ((SHOP, "11", "--erc1155", t_(0)), 1, "只有 10 个"), ((SHOP, "0.5", "--erc1155", t_(0)), 2, "金额"), ((addr, "1", "--nft", c_(1)), 1, "账户自己"),
+                             ((SHOP, "1", "--nft", other + ":1"), 1, "没有合约"), ((SHOP, "1", "--nft", addr + ":1"), 1, "就是这个账户自己"), ((SHOP, "1", "--nft", t_(0)), 1, "不是 ERC-721"),
+                             ((SHOP, "1", "--erc1155", c_(1)), 1, "不是 ERC-1155"), ((SHOP, "1", "--token", circ), 1, "--nft 合约:编号")):
+        own("pay", *args, code=code, has=says)
+    lie = liar(lambda m, p: {"result": f"0x{int(addr, 16):064x}"} if m == "eth_call" and p[0].get("to") == circ else None)
+    own("pay", SHOP, "1", "--nft", c_(99), "--rpc", urls[0], "--rpc", lie, code=3, has="说法不同")
+    own("evacuate", "--to", REVERTER, "--nft", c_(1), "--erc1155", t_(0), code=1, has=("会失败", "这些没有搬", f"NFT（ERC-721）{circ} 编号 1", f"ERC-1155 {trans} 编号 0"))
+    ok(state()["used"] == at["used"] and state()["next"] == at["next"], "no refusal used a leaf")
+
+    # ---- one NFT, some of an ERC-1155
+    t = own("pay", SHOP, "1", "--nft", c_(1), has=("将要签名", f"转 NFT（ERC-721）{circ} 编号 1，给 {SHOP}"))
+    own("status", has=("没看到上链", f"转 NFT（ERC-721）{circ} 编号 1，给 {SHOP}"))
+    ok(data_of(own("resend", has=f"编号 1，给 {SHOP}")) == data_of(t), "resend: the same bytes")
+    settled(t, has=("成了", "编号 1，给 " + SHOP, "还有 0 个"))
+    ok(owns(1) == SHOP, "the NFT is at the shop")
+    settled(own("pay", SHOP, "3", "--erc1155", t_(0), has=(f"转 ERC-1155 {trans} 编号 0，3 个（账户里有 10 个），给 {SHOP}",)), has=("成了", "编号 0，3 个，给 " + SHOP, "这一笔转出 3 个", "还有 7 个"))
+    ok((count(SHOP, 0), count(addr, 0)) == (3, 7), "three of them are at the shop")
+    settled(own("pay", SHOP, "1", "--nft", c_(800)), code=1, has=("成了", "还在这个账户里", "不要反复重签"))
+    t = own("pay", SHOP, "1", "--nft", c_(2))
+    put(circ, 2, int(other, 16))                                                  # gone before it lands
+    settled(t, code=1, has=("里面失败了", "编号 2"))
+
+    # ---- everything out. The second run names more: what was signed first must still be sent first, or it is void
+    first = own("evacuate", "--to", safe, "--nft", c_(3), has=("币（全部）", f"搬走 NFT（ERC-721）{circ} 编号 3", "没有列出的不会搬"))
+    ok(len(data_of(first)) == 2, "one operation for each asset")
+    t = own("evacuate", "--to", safe, "--token", TOKEN, "--nft", c_("3,4,4,900"), "--nft", c_(99), "--erc1155", t_("0,1,7"), "--erc1155", other + ":5", code=1,
+            has=("7 个（全部）", "5 个（全部）", f"不搬 NFT {circ} 编号 99：它不在这个账户里，现在的主人是 {other}", f"不搬 ERC-1155 {trans} 编号 7：余额是 0", f"不搬 ERC-1155 {other} 编号 5"))
+    left = t.split("这些没有搬")[1]
+    ok(all(x in left for x in (f"{circ} 编号 900", f"{circ} 编号 99", f"{other} 编号 5")) and "编号 4" not in left, "what stays behind is named at the end")
+    lines = [x for x in t.splitlines() if x.startswith("cast send ")]
+    ok(len(lines) == 6 and data_of(t)[:2] == data_of(first), "six assets; the two signed before come first, the same bytes")
+    for x in lines:
+        settled(x, has="成了")
+    ok([owns(i) for i in (3, 4, 900, 99)] == [safe.lower(), safe.lower(), addr.lower(), other], "the NFTs")
+    ok([count(safe, 0), count(safe, 1), count(addr, 0), count(addr, 1), bal(addr), slot(TOKEN, 0)] == [7, 5, 0, 0, 0, 0], "and all the rest are at the safe address")
+    own("evacuate", "--to", safe, "--nft", c_("3,4"), "--erc1155", t_("0"), code=1, has=("已经在安全地址", "余额是 0", "没有可以搬的"))
+
+    # ---- signed to replace an earlier leaf: void once that one has landed, so it is not handed out behind it
+    one = own("pay", safe, "1", "--nft", c_(16))
+    two = own("pay", safe, "1", "--nft", c_(17), "--replaces", str(state()["next"] - 1))
+    t = own("evacuate", "--to", safe, "--nft", c_("16,17"), has=("注意：以前签过", "编号 17"))
+    ok(data_of(t)[0] == data_of(one)[0] and data_of(two)[0] not in data_of(t), "the first is handed out again, the replacement is signed anew")
+    for x in [x for x in t.splitlines() if x.startswith("cast send ")]:
+        settled(x, has="成了")
+    ok(owns(16) == owns(17) == safe.lower(), "both moved in the printed order")
+
+    # ---- more assets than ordinary leaves
+    room = 14 - state()["next"]
+    ok(0 < room < 6, "few leaves are left")
+    t = own("evacuate", "--to", safe, "--nft", c_("10,11,12,13,14,15"), code=1, has=(f"只剩 {room} 片，这次要签 6 笔", "这些没有搬", "只剩保留叶子"))
+    ok(len(data_of(t)) == room and "编号 15" in t.split("这些没有搬")[1], "as many as there are leaves")
+    for x in [x for x in t.splitlines() if x.startswith("cast send ")]:
+        settled(x, has="成了")
+    ok([owns(i) for i in range(10, 16)] == [safe.lower()] * room + [addr.lower()] * (6 - room), "they moved")
+    t = own("evacuate", "--to", safe, "--nft", c_(15), code=1, has=("只剩保留叶子", "rotate"))
+    ok("将要签名" not in t, "said before the yes")
+
+
 s_ = socket.socket()
 s_.bind(("127.0.0.1", 0))
 port = s_.getsockname()[1]
@@ -1234,7 +1381,7 @@ try:
     RICH = A.rpc(url, "eth_accounts", [])[0]
     A.rpc(url, "anvil_setCode", [O.EP, "0x" + open(os.path.join(A.ROOT, "test/fixtures/entrypoint-v07.bin"), "rb").read().hex()])
     A.rpc(url, "anvil_setCode", [REVERTER, "0x5f5ffd"])
-    {"journey": journey, "kills": kills, "stolen": stolen, "evict": evict, "evict2": evict}[PART]()
+    {"journey": journey, "kills": kills, "stolen": stolen, "evict": evict, "evict2": evict, "nft": nft}[PART]()
     no_secret()
 finally:
     node.terminate()

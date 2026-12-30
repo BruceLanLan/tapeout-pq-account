@@ -304,4 +304,25 @@ try:
     ok(A.accept(g8, url) != [] , "8141: storage changed: refused")
 finally:
     p.terminate(); p.wait()  # noqa: E702
+
+# ---- a new computer: the wrong file, a mistyped address, a terminal in another language
+import owner as W  # noqa: E402
+with tempfile.TemporaryDirectory() as t:
+    for name, text in (("account.json", '{"format": 1, "address": "0x1"}'), ("day.key", json.dumps({"format": "x", "kind": "everyday"}))):
+        f = os.path.join(t, name)
+        open(f, "w").write(text)
+        asked = []
+        W.secret = lambda *a: asked.append(1) or "a passphrase of words"
+        try:
+            W.unlock(None, "backup", "", f, lambda w: W.KF.open_backup(f, w), W.LOST_BACKUP)
+            ok(False, "a wrong file opened")
+        except W.Stop as e:
+            ok("这不是备份种子文件" in e.why and "口令没有试" in e.why and len(asked) == 1 and "backup new" not in e.then, f"{name}: named as the wrong file, asked once")
+    code, why, then = W.explain(V6.Refuse("a.example: no contract at 0x1")) if (V6 := W.O) else None
+    ok("地址抄错" in why and "恢复卡" in then, "a mistyped address without a checksum")
+    f = os.path.join(t, "zh.json")
+    run = f"import sys; sys.path[:0] = {sys.path[:4]!r}; import owner as W; W.write({f!r}, W.json.dumps({{'名': '我的账户'}}, ensure_ascii=False)); assert W.read_json({f!r})['名'] == '我的账户'; W.main(['card', '--account', {t!r}])"
+    for enc in ("gb18030", "iso8859-1", "ascii"):
+        r = subprocess.run([sys.executable, "-W", "ignore", "-c", run], capture_output=True, env={**os.environ, "PYTHONIOENCODING": enc, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"})
+        ok(b"Traceback" not in r.stderr and r.stdout + r.stderr, f"{enc} terminal: {r.stderr[-200:]!r}")
 print(f"owner checks selftest: {n} checks passed")

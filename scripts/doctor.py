@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Is this machine ready for the tools in this repository? Looks, changes nothing, and says what is missing. 2026-12-25
 
-Usage: python3 scripts/doctor.py [--state DIR] [--json]
+Usage: python3 scripts/doctor.py [--recover] [--state DIR] [--json]
+--recover:   only what a recovery on a new computer needs: no compiler, no build, but `cast` to send.
 --state DIR: the folder that holds (or will hold) the signer's state file. Without it your home folder is looked at.
              No file is created there and none is read: only the folder itself is opened, locked and synced.
 Checks: Python, the packages of requirements.lock, OpenSSL >= 3.5 with SLH-DSA, forge, solc (its hash is compared with a
@@ -175,6 +176,14 @@ def forge():
     return OK, f"forge {FORGE}"
 
 
+def cast():
+    p = shutil.which("cast")
+    if not p:
+        return BAD, "cast not found: part of Foundry, https://book.getfoundry.sh/. It sends the transaction"
+    code, out = run([p, "--version"])
+    return (OK, out.splitlines()[0] if out else p) if code == 0 else (BAD, f"{p} does not run: {out[:200]}")
+
+
 def solc():
     home = os.path.expanduser("~")
     data = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local/share")
@@ -254,11 +263,13 @@ def state_dir(d: str):
 
 
 def main(argv: list) -> int:
-    args, as_json, d = list(argv), False, None
+    args, as_json, d, recover = list(argv), False, None, False
     while args:
         a = args.pop(0)
         if a == "--json":
             as_json = True
+        elif a == "--recover":
+            recover = True
         elif a == "--state" and args:
             d = args.pop(0)
         else:
@@ -266,6 +277,8 @@ def main(argv: list) -> int:
             return 0 if a in ("-h", "--help") else 2
     checks = [("Python", python_version), ("packages", packages), ("OpenSSL", openssl), ("forge", forge), ("solc", solc),
               ("build", build), ("state folder" if d else "home folder", lambda: state_dir(d or "~"))]
+    if recover:
+        checks = checks[:3] + [("cast", cast), checks[-1]]
     out = []
     for name, f in checks:
         try:

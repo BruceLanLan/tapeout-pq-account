@@ -63,6 +63,7 @@ ROTATE = F.sel(V.ROTATE_SIG)
 INIT = F.sel(V.INIT_SIG)
 OWN_VETO_WORDS = "否决的是我自己的恢复 小偷还拿着旧备份钥匙"
 SLOW_WORDS = "我知道这次恢复要等三倍时间 而且谁也取消不了"
+NFT, MULTI_TOKEN = F.sel("safeTransferFrom(address,address,uint256)"), F.sel("safeTransferFrom(address,address,uint256,uint256,bytes)")
 RESTORED = "从备份恢复的、或拷贝来的签名文件夹，绝不能拿来签名，即使它能打开：同一片叶子会签两次，钥匙就可能被人伪造"
 SLOW = 4                                                  # seconds until the owner is told which server is awaited
 SIGNED = []                                               # leaves that signed in this run: every refusal must say so
@@ -98,7 +99,7 @@ def say(*x):
 
 def read_json(path: str):
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:       # whatever the terminal's language is
             d = json.load(f)
     except FileNotFoundError:
         return None
@@ -113,7 +114,7 @@ def write(path: str, text: str) -> None:
     """Whole or not at all, and on the disk when this returns. mkstemp makes it 0600."""
     folder = os.path.dirname(path)
     fd, tmp = tempfile.mkstemp(dir=folder)
-    with os.fdopen(fd, "w") as f:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(text)
         f.flush()
         O._full_fsync(f.fileno())
@@ -449,7 +450,9 @@ def unlock(c: Ctx, label: str, prompt: str, path: str, use, then: str):
         try:
             return use(word), word
         except KF.BadKeyFile as e:
-            if not left or " is not a " in str(e):
+            if " is not a " in str(e):
+                raise Stop(1, f"这不是{'备份种子' if label in ('backup', 'new-seed') else '日常钥匙'}文件，是别的文件（{path}）。口令没有试", "核对文件的位置，换成对的那个") from None
+            if not left:
                 raise Stop(1, f"{'备份种子' if label in ('backup', 'new-seed') else '日常钥匙'}文件打不开：口令不对，或者文件坏了（{path}）", then) from None
             say(f"打不开：口令不对，或者文件坏了。还可以试 {left} 次。")
 
@@ -536,9 +539,31 @@ def calls_of(op) -> list:
     return [(op.target.lower(), op.value, op.data)]
 
 
+def send_nft(kind: str, at: str, me: str, to: str, i: int, n: int) -> tuple:
+    """The `safe` form: a contract that does not take NFTs refuses, instead of keeping one that it can never send on."""
+    return (at, 0, NFT + encode(["address", "address", "uint256"], [me, to, i])) if kind == "nft" else \
+        (at, 0, MULTI_TOKEN + encode(["address", "address", "uint256", "uint256", "bytes"], [me, to, i, n, b""]))
+
+
+def nft_in(at: str, value: int, data: bytes) -> "tuple | None":
+    """(kind, id, how many, recipient) if this is exactly a call that send_nft() makes."""
+    w = [int.from_bytes(data[k:k + 32], "big") for k in range(4, len(data), 32)]
+    kind = {(NFT, 3): "nft", (MULTI_TOKEN, 6): "erc1155"}.get((data[:4], len(w)))
+    if not kind or max(w[:2]) >> 160:
+        return None
+    me, to, n = f"0x{w[0]:040x}", f"0x{w[1]:040x}", w[3] if kind == "erc1155" else 1
+    return (kind, w[2], n, to) if send_nft(kind, at, me, to, w[2], n) == (at, value, data) else None
+
+
+def thing(kind: str, at: str, i: int, n: int) -> str:
+    return f"NFT（ERC-721）{at} 编号 {i}" if kind == "nft" else f"ERC-1155 {at} 编号 {i}，{n} 个"
+
+
 def call(to: str, value: int, data: bytes) -> str:
     if data[:4] == O.TOKEN[0] and len(data) == 68:
         return f"付代币 {to}：最小单位 {int.from_bytes(data[36:], 'big')} 个，给 0x{data[16:36].hex()}"
+    if x := nft_in(to, value, data):
+        return f"转 {thing(x[0], to, x[1], x[2])}，给 {x[3]}"
     return f"付 {coins(value)} 币给 {to}" + (f"，带 {len(data)} 字节数据" if data else "")
 
 
@@ -550,14 +575,24 @@ def fetch(sg, leaf: int):
         raise Stop(1, f"叶子 {leaf} 签过什么，这里没有存", f"{ME} status") from None
 
 
-def alive(c: Ctx, s: dict, live: list, match) -> "int | None":
-    """The newest leaf whose operation fits match(op), can still land and has not run out."""
+def alive(c: Ctx, s: dict, live: list, match, queued: bool = False) -> "int | None":
+    """The newest leaf whose operation fits match(op), can still land and has not run out. queued: also after every leaf
+    before it has landed (one signed with --replaces cannot)."""
     t = max(t for t, _ in live)
-    return max((x for x, op in history(c.d.get("signer")).items() if op and x >= s["nonce"] and op.max_nonce >= s["nonce"]
+    return max((x for x, op in history(c.d.get("signer")).items() if op and x >= s["nonce"] and op.max_nonce >= (x if queued else s["nonce"])
                 and op.epoch == s["epoch"] and op.valid_until > t and match(op)), default=None)
 
 
 # ---------------------------------------------------------------- showing
+
+def free(c: Ctx, s: dict) -> tuple:
+    """(the leaf that signs next, how many ordinary leaves are left with it)"""
+    st = read_json(c.d.get("signer") or "") or {"next": 0, "reserve": c.d["reserve"]}
+    n, last = st["next"], (st.get("used") or {}).get(str(st["next"] - 1), {})
+    if last and last.get("digest") is None and n > s["nonce"]:
+        n -= 1                                            # taken by an interrupted call, nothing signed: it is used up first
+    return n, max(0, (1 << c.d["H"]) - st["reserve"] - n)
+
 
 def confirm(c: Ctx, s: dict, what: list, minutes: int, backup: bool = False) -> None:
     say("\n将要签名：")
@@ -567,11 +602,8 @@ def confirm(c: Ctx, s: dict, what: list, minutes: int, backup: bool = False) -> 
     if backup:
         say("  用什么签  备份钥匙，加上新日常钥匙的第 0 片叶子")
     else:
-        st = read_json(c.d.get("signer") or "") or {"next": 0, "reserve": c.d["reserve"]}
-        n, last = st["next"], (st.get("used") or {}).get(str(st["next"] - 1), {})
-        if last and last.get("digest") is None and n > s["nonce"]:
-            n -= 1                                        # taken by an interrupted call, nothing signed: it is used up first
-        say(f"  叶子      第 {n} 片（普通叶子还剩 {max(0, (1 << c.d['H']) - st['reserve'] - n)} 片，签一次少一片）")
+        n, room = free(c, s)
+        say(f"  叶子      第 {n} 片（普通叶子还剩 {room} 片，签一次少一片）")
     say(f"  有效期    签名后 {span(minutes * 60)}，约到 {when(now() + minutes * 60)}")
     typed(c)
 
@@ -1159,7 +1191,7 @@ def token_info(c: Ctx, token: str, up: list):
     try:
         dec, bal = read(F.sel("decimals()")), read(F.sel("balanceOf(address)") + encode(["address"], [c.d["address"]]))
     except (RuntimeError, ValueError):
-        raise Stop(1, f"{token} 不像一个代币", "核对代币地址") from None
+        raise Stop(1, f"{token} 不像一个代币", "核对代币地址。电路这样的 NFT 用 --nft 合约:编号，晶体管这样的 ERC-1155 用 --erc1155 合约:编号") from None
     if len(dec) != 1 or len(bal) != 1 or max(dec) > 36:
         raise Stop(3, f"RPC 对代币 {token} 的说法不同", "等一分钟再试")
     return dec.pop(), bal.pop()
@@ -1169,10 +1201,45 @@ def send_token(token: str, to: str, n: int):
     return token, 0, O.TOKEN[0] + encode(["address", "uint256"], [to, n])
 
 
+def listed(a) -> list:
+    """[(kind, contract, id)] from --nft and --erc1155, each once. A mistake in the writing stops before anything is signed."""
+    out = {}
+    for kind, opt, texts in ("nft", "--nft", a.nft), ("erc1155", "--erc1155", a.erc1155):
+        for text in texts or []:
+            m = re.fullmatch(r"([^:]+):([0-9]{1,78}(?:,[0-9]{1,78})*)", text)
+            if not m or max(ids := [int(x) for x in m[2].split(",")]) >> 256:
+                raise Stop(2, f"{opt} {clean(text, 100)!r} 写得不对", f"写成 {opt} 0x合约地址:编号，几个编号用逗号隔开，中间没有空格")
+            O.check_address(m[1], "the contract")
+            for i in ids:
+                out.setdefault((kind, m[1].lower(), i), (kind, m[1], i))
+    return list(out.values())
+
+
+def holding(c: Ctx, kind: str, at: str, i: int, up: list) -> tuple:
+    """(how many of `i` the account holds, the owner of an ERC-721), as every server that answers says."""
+    me, got = c.d["address"].lower(), set()
+    if at.lower() == me or any(ask(u, "eth_getCode", [at, "latest"]) in ("0x", None) for u in up):
+        raise Stop(1, f"{at} " + ("就是这个账户自己，不是 NFT 合约" if at.lower() == me else "这个地址上没有合约"), "核对合约地址，也核对是不是这条链")
+    data = F.sel("ownerOf(uint256)") + encode(["uint256"], [i]) if kind == "nft" else F.sel("balanceOf(address,uint256)") + encode(["address", "uint256"], [me, i])
+    for u in up:
+        r, no = O._ask(ask, u, "eth_call", [{"to": at, "data": "0x" + data.hex()}, "latest"])
+        ok = not no and isinstance(r, str) and len(ACC.hx(r)) == 32 and not (kind == "nft" and ACC.word(r) >> 160)
+        got.add(ACC.word(r) if ok else None)
+    if len(got) != 1:
+        raise Stop(3, f"RPC 对 {at} 编号 {i} 的说法不同", "等一分钟再试")
+    x = got.pop()
+    if x is None:
+        raise Stop(1, f"{at} 里查不到编号 {i}：没有这个编号，或者它不是 " + ("ERC-721" if kind == "nft" else "ERC-1155") + " 合约", "核对合约地址和编号；电路用 --nft，晶体管用 --erc1155")
+    return (int(x == int(me, 16)), f"0x{x:040x}") if kind == "nft" else (x, None)
+
+
 def cmd_pay(a) -> int:
     c = Ctx(a)
     c.lock()
     O.check_address(a.to)
+    items = listed(a)
+    if len(items) + bool(a.token) > 1:
+        raise Stop(2, "pay 一次只转一样：一种代币，或者一个编号", "一个一个转；要全部搬走就用 evacuate")
     guard(c)
     s, live, up = see(c)
     if a.to.lower() == c.d["address"].lower():
@@ -1183,6 +1250,14 @@ def cmd_pay(a) -> int:
         if bal < n:
             raise Stop(1, f"代币余额只有 {coins(bal, dec)}", "改小金额")
         one, text = send_token(a.token, a.to, n), f"付 {coins(n, dec)} 个代币（合约 {a.token}，{dec} 位小数）给 {a.to}"
+    elif items:
+        [(kind, at, i)], n = items, amount(a.amount, 0)
+        if kind == "nft" and n != 1:
+            raise Stop(2, "NFT 一个编号只有 1 个", "金额写 1")
+        have, owner = holding(c, kind, at, i, up)
+        if have < n:
+            raise Stop(1, f"{at} 编号 {i} " + (f"不在这个账户里，现在的主人是 {owner}" if owner else f"账户里只有 {have} 个"), "核对合约、编号和数量")
+        one, text = send_nft(kind, at, c.d["address"], a.to, i, n), f"转 {thing(kind, at, i, n)}" + ("" if owner else f"（账户里有 {have} 个）") + f"，给 {a.to}"
     else:
         n = amount(a.amount)
         one, text = (a.to, n, b""), f"付 {coins(n)} 币给 {a.to}（账户里有 {coins(min(b for _, b in live))} 币）"
@@ -1353,6 +1428,16 @@ def cmd_landed(a) -> int:
             + (f"想留住这个账户，就马上 {ME} evict --new-seed 新种子文件，抢在他再来以前。" if s["vetoes"] < 2 and s["backupNonce"] < 1 << 64 and not s["pendingRoot"] else ""))
     elif op and op.data[:4] == O.TOKEN[0]:
         say("下一步：看一眼代币余额。有的代币失败时不回退。")
+    elif op and (y := nft_in(op.target, op.value, op.data)):
+        try:                                              # a contract may say yes and move nothing
+            left = holding(c, y[0], op.target, y[1], up)[0]
+        except (Stop, RuntimeError, ValueError, *O.SILENT):
+            say("下一步：现在查不到它在谁手里，过一会儿到区块浏览器上看一眼。")
+            return 0
+        if left and y[0] == "nft":
+            say("！！但这个 NFT 现在还在这个账户里：合约没有报错，也没有转走它（或者后来又转了回来）。\n下一步：查清这个合约，不要反复重签。")
+            return 1
+        say(f"这一笔转出 {y[2]} 个，账户里这个编号现在还有 {left} 个。" + ("数目和你想的不一样，就查清这个合约，不要反复重签。" if left else ""))
     return 0
 
 
@@ -1425,6 +1510,7 @@ def cmd_evacuate(a) -> int:
     if bal:
         todo.append(((to, bal, b""), f"{coins(bal)} 币（全部）"))
     missed = []
+    items = listed(a)
     for token in a.token or []:
         O.check_address(token, "the token")
     for token in a.token or []:                           # trouble with one must not hold the coins back
@@ -1438,19 +1524,42 @@ def cmd_evacuate(a) -> int:
             todo.append((send_token(token, to, n), f"{coins(n, dec)} 个代币 {token}（全部）"))
         else:
             say(f"不搬代币 {token}：余额是 0。")
+    for kind, at, i in items:
+        name = f"{'NFT' if kind == 'nft' else 'ERC-1155'} {at} 编号 {i}"
+        try:
+            n, owner = holding(c, kind, at, i, up)
+        except (Stop, RuntimeError, ValueError, *O.SILENT) as e:
+            missed.append(name)
+            say(f"不搬 {name}：{explain(e)[1]}。")
+            continue
+        if n:
+            todo.append((send_nft(kind, at, c.d["address"], to, i, n), thing(kind, at, i, n) + ("" if owner else "（全部）")))
+        elif owner and owner != to.lower():
+            missed.append(name)
+            say(f"不搬 {name}：它不在这个账户里，现在的主人是 {owner}。")
+        else:
+            say(f"不搬 {name}：" + ("已经在安全地址。" if owner else "余额是 0。"))
     if not todo:
-        raise Stop(1, "没有可以搬的：账户里没有币" + ("，这些代币没有查清：" + "；".join(missed) if missed else "，列出的代币也没有余额"), "其他代币用 --token 合约地址 列出来")
+        raise Stop(1, "没有可以搬的：账户里没有币" + ("，这些没有查清，或者不在账户里：" + "；".join(missed) if missed else "，列出的代币和 NFT 也没有余额"),
+                   "其他资产要列出来：--token 合约地址，--nft 合约:编号，--erc1155 合约:编号")
     same = lambda op: [(op.target.lower(), op.value, op.data)] == calls_of(op) and any((op.target.lower(), op.value, op.data) == (t.lower(), v, d) for (t, v, d), _ in todo)  # noqa: E731
     early = [f"  叶子 {x}：{tell(c, op)}" for x, op in history(c.d.get("signer")).items()
-             if x >= s["nonce"] and (op is None or op.max_nonce >= s["nonce"] and op.valid_until > max(t for t, _ in live) and not same(op))]
+             if x >= s["nonce"] and (op is None or op.max_nonce >= s["nonce"] and op.valid_until > max(t for t, _ in live) and not (same(op) and op.max_nonce >= x))]
     if early:
         say("注意：以前签过、现在还能上链的：\n" + "\n".join(early) + "\n它们要是先上链，余额就变了，下面搬资产的那笔可能在里面失败；那时再运行一次 evacuate。下面的先上链，它们就作废。")
     precheck(c, s, live, up, minutes=a.minutes)
-    say(f"搬到 {to}：每样资产单独签一笔，从下面写的那片叶子起，各用一片。没有用 --token 列出的代币不会搬。")
+    signed = lambda one: alive(c, s, live, lambda op: (op.target.lower(), op.value, op.data) == (one[0].lower(), *one[1:]), queued=True)  # noqa: E731
+    todo.sort(key=lambda y: 1 << 40 if (x := signed(y[0])) is None else x)      # sent in this order: a leaf used earlier must come first
+    room, need = free(c, s)[1], sum(signed(one) is None for one, _ in todo)
+    if not room and need == len(todo):
+        raise PQ.ReserveOnly("")
+    if room < need:
+        say(f"！！普通叶子只剩 {room} 片，这次要签 {need} 笔：排在后面的会签不了。先发签好的，再 {ME} rotate，用新钥匙再运行一次 evacuate。")
+    say(f"搬到 {to}：每样资产单独签一笔，从下面写的那片叶子起，各用一片。先币，再代币、NFT、ERC-1155；以前签过的排最前。没有列出的不会搬。")
     confirm(c, s, [f"搬走 {text}" for _, text in todo], a.minutes)
     sg, bad = everyday(c, s), []
     for (t, v, data), text in todo:
-        leaf = alive(c, s, live, lambda op: (op.target.lower(), op.value, op.data) == (t.lower(), v, data))
+        leaf = signed((t, v, data))
         say(f"\n==== {text}")
         try:
             if leaf is not None:
@@ -1459,7 +1568,7 @@ def cmd_evacuate(a) -> int:
             else:
                 handout(c, O.prepare(sg, up, c.d["chainId"], c.d["address"], c.d["codeHash"], [(t, v, data)], now=now(), ttl=a.minutes * 60,
                                      pending=s["pendingRoot"], also=True, rpc=steady()), up, True)
-        except (Stop, O.Refuse, O.WouldFail, O.Unchecked) as e:  # one asset that cannot move must not hold the others back
+        except (Stop, O.Refuse, O.WouldFail, O.Unchecked, PQ.ReserveOnly) as e:  # one asset that cannot move must not hold the others back
             bad.append(text)
             report(*explain(e))
     say("\n按上面的顺序一笔一笔发：后面的先上链，前面的就作废了。")
@@ -1737,6 +1846,13 @@ def fresh_folder(c: Ctx, source: str) -> None:
            home=os.path.realpath(c.dir))
 
 
+def own_alarm(foreign: bool = False) -> None:
+    """Before the yes: the alert about the owner's own recovery tells him to veto it."""
+    say("！！你自己的监控也会报警，说“有人发起恢复”，还会叫你否决。那就是下面这一次，不要照做，否决了就白等。"
+        f"签好以后、发出以前，先运行 {ME} watch，" + ("看它最后一段（--expect）；这一笔带着否决，上链以后还要照那一段重做基准" if foreign else "照它最后一段给监控加上 --expect")
+        + "。告警里的新根和 watch 给出的两个值有一个对不上，才是别人发起的。")
+
+
 def cmd_recover(a, c: Ctx = None) -> int:
     again = c is not None                                 # from `resend`: show what is signed, sign nothing
     if c is None:
@@ -1807,6 +1923,7 @@ def cmd_recover(a, c: Ctx = None) -> int:
         raise Stop(1, "；".join(bad), "都改好再运行")
     last = s["vetoes"] >= 2
     say(f"恢复发起后要等 {span(c.d['recoveryDelay'] * (3 if last else 1))} 才生效。" + ("已经否决过两次，所以这一次要等 3 倍时间，而且谁也取消不了，包括你自己。" if last else "") + "在那之前旧的日常钥匙仍然有效：它要是被偷了，资产挡不住。")
+    own_alarm()
     confirm(c, s, ["用备份钥匙发起恢复，换成一把新的日常钥匙", "以后的备份钥匙：" + ("没有" if nb is None else f"同一个种子的序号 {nb}")] + (["等 3 倍时间，发起以后不能取消"] if last else []), a.minutes, backup=True)
     seed = open_seed(c, path)
     if B.derive(seed, max(0, c.d["backupIndex"]))[1].hex() != c.d.get("backupPk"):
@@ -1883,6 +2000,7 @@ def cmd_evict(a) -> int:
     if slow:
         say(f"！！已经否决过，这一次你自己的恢复要等 {span(wait)}，发起以后谁也取消不了，包括你。不想这样，就 veto 以后搬到新账户。")
         typed(c, SLOW_WORDS, f"确实要这样，就输入这句话 “{SLOW_WORDS}”")
+    own_alarm(foreign)
     confirm(c, s, ([f"否决等待中的恢复（新根 {h64(s['pendingRoot'])}，新备份根 {h64(s['pendingBackupRoot'])}）"] if foreign else [])
             + [f"用旧的备份钥匙发起你自己的恢复，{span(wait)}后生效：换成一把新的日常钥匙，备份钥匙换成新种子 {new} 的序号 0"], a.minutes, backup=not foreign)
     leak(c)
@@ -2041,6 +2159,10 @@ def cmd_watch(a) -> int:
     return 0
 
 
+PROCESSOR, TRANSISTORS = "0xb1024b89886b9a34aa4ff5f31c411d708b20a14c", "0xcc42ba5de07f01b472a5b14cf45abcca79eb8087"
+HOME_URL = "https://github.com/BruceLanLan/tapeout-pq-account"
+
+
 def checksum(address: str) -> str:
     """EIP-55: a mistyped letter is noticed."""
     x = address[2:].lower()
@@ -2050,11 +2172,19 @@ def checksum(address: str) -> str:
 def cmd_card(a) -> int:
     c = Ctx(a)
     d = c.d
-    servers = [shown(u) for u in d["rpcs"]]
+    hidden = [shown(u) == "你的RPC地址" for u in d["rpcs"]]                     # a path may hold a key: not printed, but the paper must say so
+    servers = [f"第{i}个RPC的完整地址" if h else shown(u) for i, (h, u) in enumerate(zip(hidden, d["rpcs"]), 1)]
+    rpcs = "\n              ".join(f"第 {i} 个：{O._name(u)}，完整地址：________________________________" if h else shown(u) for i, (h, u) in enumerate(zip(hidden, d["rpcs"]), 1)) \
+        + ("\n              ！！有横线的，要自己从 account.json 的 rpcs 里把完整地址抄上去：它可能带着你的访问密钥，所以没有印出来。\n"
+           "              不抄，电脑没了的那天下面的命令就缺这个地址。抄了，这张纸就不要给别人看。" if any(hidden) else "")
     whole = f"{ME} recover --address {checksum(d['address'])} --chain {d['chainId']} --code-hash {d['codeHash']} " + " ".join(f"--rpc {u}" for u in servers) \
         + f" --backup-file 种子文件 --new-backup {d['backupIndex'] + 1}"
     if d["backupIndex"] < 0:
         whole = "（这个账户没有备份钥匙：电脑没了就没有办法）"
+    fill = "  “第几个RPC的完整地址”：换成你抄在上面 RPC 地址那里的，不能照这几个字输入。\n" if any(hidden) and d["backupIndex"] >= 0 else ""
+    main = d["chainId"] == 56                             # the main processor and its transistors are there
+    circ, trans, ids = (checksum(PROCESSOR), checksum(TRANSISTORS), "0,1") if main else ("________________", "________________", "______________________")
+    names = "                                   （编号 0 是 NAND，1 是 LATCH；写命令时只写 0,1）\n" if main else ""
     text = f"""抗量子账户 恢复卡                                        打印日期 {time.strftime('%Y-%m-%d')}
 （没有秘密，可以打印。口令不要写在这张纸上。）
 
@@ -2064,9 +2194,18 @@ def cmd_card(a) -> int:
 备份验证器    {d['verifier']}
 备份序号      {d['backupIndex'] if d['backupIndex'] >= 0 else '没有备份钥匙'}
 恢复等待期    {d['recoveryDelay'] / 86400:g} 天
-RPC 地址      {'  '.join(servers)}
+RPC 地址      {rpcs}
 部署交易      {d['deployTx'] or '（没有记录）'}
+付手续费的地址  ________________（自己填；它的私钥也要另存一份，恢复那天要用它发交易）
+工具          {HOME_URL}
+              另存一份在：________________（和备份种子放在一起，到时候不用找）
 安全地址      {d.get('safeAddress') or '________________（自己填：和这个账户的钥匙都无关）'}
+
+要搬走的资产（自己填，变了就改；工具不会替你找，没写进命令的就留在旧地址）
+  代币合约（--token）              ______________________________________________
+  电路等 NFT（--nft 合约:编号）    合约 {circ}  编号 ______________________
+  晶体管等 ERC-1155（--erc1155）   合约 {trans}  编号 {ids}
+{names}  其他                             ______________________________________________
 
 什么放在哪里
   签名文件夹        {c.dir}（只在这台电脑上用，不要拷贝着用）
@@ -2081,8 +2220,8 @@ RPC 地址      {'  '.join(servers)}
   1. 问清楚是不是自己或家人发起的。说不清就当失窃处理。
   2. {ME} status      看还剩多少时间，能不能否决。新根看着像你的也要看它：
      小偷可以抄你的新日常钥匙，换上他的备份钥匙。status 说不是你的，就是盗窃。
-  3. 已经有安全的新账户：马上搬资产。
-     {ME} evacuate --to 安全地址
+  3. 已经有安全的新账户：马上搬资产。照上面“要搬走的资产”填全，每种都可以写多次，没有的去掉：
+     {ME} evacuate --to 安全地址 --token 代币合约 --nft 电路合约:编号,编号 --erc1155 晶体管合约:编号,编号
   4. 还没有：先否决，再用新的备份种子开新账户，验收后搬过去。
      {ME} veto --pending 告警里的新根
      告警说不能否决（escalated）：跳过否决，直接搬。
@@ -2091,7 +2230,7 @@ RPC 地址      {'  '.join(servers)}
   6. 通知别人不要再往旧地址付款。换日常钥匙赶不走拿着备份钥匙的人。
 
 日常钥匙文件或它的口令被偷、被人看过（status 看不出来：钥匙被抄走，链上没有痕迹）
-  1. 马上 {ME} evacuate --to 安全地址，把资产先搬走。
+  1. 马上 {ME} evacuate --to 安全地址，把资产先搬走（代币和 NFT 也要写上，同上面第 3 条）。
      没有安全地址：先在另一台干净的设备上建一个自己的普通钱包，搬到那里。
   2. 还要用这个账户，而且这台电脑没被人控制过：{ME} rotate 换一把新的日常钥匙。
      可能被控制过，就不要在这台电脑上换钥匙：新钥匙也会被看到。
@@ -2103,9 +2242,9 @@ RPC 地址      {'  '.join(servers)}
 日常钥匙没了，这台电脑还在
   {ME} recover --backup-file 种子文件 --new-backup {d['backupIndex'] + 1}
 
-整台电脑没了，只有这张卡和备份种子（先装好这个工具；整条抄，“种子文件”换成它的位置）
+整台电脑没了，只有这张卡和备份种子（先装好上面写的工具；抄成一整行，不要断开；“种子文件”换成它的位置，位置里有空格就加引号）
   {whole}
-  有另存的 account.json：{ME} recover --from 另存的account.json --account 新文件夹 --backup-file 种子文件 --new-backup {d['backupIndex'] + 1}
+{fill}  有另存的 account.json：{ME} recover --from 另存的account.json --account 新文件夹 --backup-file 种子文件 --new-backup {d['backupIndex'] + 1}
 
 恢复发起以后
   要等 {d['recoveryDelay'] / 86400:g} 天，然后 {ME} finalize
@@ -2159,12 +2298,13 @@ WHY = [                                                   # part of a message fr
     ("RPCs disagree", ("几个 RPC 的说法不同", "等一分钟再试。一直这样，就有一个在说错话：查清是哪个再继续")),
     ("two RPCs from different operators", ("要两个不同运营方的 RPC", "用 --rpc 给出至少两个")),
     ("chain's time and this machine's differ", ("这台电脑的时间和链上差了两分钟以上", "校准电脑时钟；时钟没错就是 RPC 卡住了，换一个")),
+    ("no contract at", ("链上这个地址没有合约：多半是地址抄错，或者链选错了", "拿恢复卡逐个字对一遍账户地址和链 ID")),
     ("the checksum of", ("地址抄错了：大小写校验不对", "从原处重新拷贝地址")),
     ("is the zero address", ("这是零地址，付过去就没了", "核对地址")),
     ("is not an address", ("这不是一个地址", "核对地址：0x 加 40 个十六进制字符")),
     ("is not a root", ("--pending 要写 0x 开头的新根", "从告警里原样拷贝")),
     ("balance", ("余额不够", "改小金额，或者先充值")),
-    ("the call would fail", ("试跑的结果是会失败：对方合约拒收，或者代币不够", "核对收款地址和金额")),
+    ("the call would fail", ("试跑的结果是会失败：对方合约拒收，代币不够，或者资产被它的合约锁住", "核对收款地址和金额")),
     ("lifetime must be", ("--minutes 是 6 到 1440", "改好再运行")),
     ("does not hold the account's backup key", ("这个种子不是账户现在的备份钥匙", "找另一份备份种子文件")),
     ("next backup key's index", ("--new-backup 要比现在的序号大，并且小于 32", f"{ME} status 看现在的序号")),
@@ -2329,6 +2469,8 @@ def parser() -> argparse.ArgumentParser:
     q.add_argument("to", metavar="TO")
     q.add_argument("amount", metavar="AMOUNT", help="多少币，例如 0.5")
     q.add_argument("--token", metavar="ADDRESS", help="付这个代币，AMOUNT 是代币的个数")
+    q.add_argument("--nft", metavar="CONTRACT:ID", action="append", help="转这个 ERC-721（例如电路），AMOUNT 写 1")
+    q.add_argument("--erc1155", metavar="CONTRACT:ID", action="append", help="转 ERC-1155（例如晶体管）的这个编号，AMOUNT 是个数")
     q.add_argument("--pending", metavar="ROOT", help="明知有别人的恢复在等待，仍要付款：写它的新根")
     g = q.add_mutually_exclusive_group()
     g.add_argument("--replaces", type=int, metavar="LEAF", help="代替这片叶子签过的那笔")
@@ -2340,9 +2482,11 @@ def parser() -> argparse.ArgumentParser:
     q = add("veto", cmd_veto, "否决别人发起的恢复", "veto --pending 0x告警里的新根", yes=True)
     q.add_argument("--pending", metavar="ROOT", required=True, help="告警里的 new root，原样拷贝")
     q.add_argument("--again", action="store_true", help="签过的那份还有效也重新签（再用一片叶子）")
-    q = add("evacuate", cmd_evacuate, "把币和列出的代币全部搬到安全地址", "evacuate --to 0x安全地址 --token 0x代币", yes=True, minutes=1440)
+    q = add("evacuate", cmd_evacuate, "把币和列出的代币、NFT 全部搬到安全地址", "evacuate --to 0x安全地址 --token 0x代币 --nft 0x电路合约:12,34 --erc1155 0x晶体管合约:0,1", yes=True, minutes=1440)
     q.add_argument("--to", metavar="ADDRESS", help="不写就用 account.json 里的 safeAddress")
     q.add_argument("--token", metavar="ADDRESS", action="append", help="可以写多次")
+    q.add_argument("--nft", metavar="CONTRACT:ID[,ID…]", action="append", help="ERC-721（例如电路）的编号，可以写多次")
+    q.add_argument("--erc1155", metavar="CONTRACT:ID[,ID…]", action="append", help="ERC-1155（例如晶体管）的编号，每个编号的全部数量，可以写多次")
     q = add("rotate", cmd_rotate, "换一把新的日常钥匙", "rotate", yes=True, minutes=60)
     q.add_argument("--pending", metavar="ROOT", help="同时否决这个恢复")
     q.add_argument("--first", nargs=2, action="append", metavar=("TO", "AMOUNT"), help="同一笔里先付款；有一个失败就全不算")
@@ -2388,6 +2532,9 @@ def main(argv: list) -> int:
     os.umask(0o077)
     warnings.simplefilter("always")
     warnings.showwarning = warned
+    for f in (sys.stdout, sys.stderr):
+        if hasattr(f, "reconfigure"):
+            f.reconfigure(errors="backslashreplace")       # a terminal that has no Chinese: ugly, but no crash half way
     a = parser().parse_args(argv)
     try:
         return a.run(a)
