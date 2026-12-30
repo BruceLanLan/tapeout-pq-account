@@ -40,7 +40,7 @@ import socket
 import threading
 from typing import Dict, List, Optional, Tuple
 
-from .remote_hw import (ReceiptRejected, RemoteHighWater, RemoteHighWaterError, RemoteUnavailable, _fsync_dir,
+from .remote_hw import (PinError, ReceiptRejected, RemoteHighWater, RemoteHighWaterError, RemoteUnavailable, _fsync_dir,
                         _full_fsync, _write_all)
 
 
@@ -169,7 +169,7 @@ class MultiHighWater:
             try:
                 x._settle(fp)                                   # a write of ours this witness never answered
                 rc = x._call(fp, "get")
-            except (RemoteUnavailable, ReceiptRejected, OSError) as e:
+            except (RemoteUnavailable, ReceiptRejected, PinError, OSError) as e:   # its pin here is damaged: not used
                 fails[i] = f"{type(e).__name__}: {e}"
                 continue
             heads[i] = None if rc["seq"] == 0 else (rc["gen"], rc["mac"], rc["next"])
@@ -369,7 +369,7 @@ class RobustMultiHighWater(MultiHighWater):
             try:
                 x._settle(fp)                                   # a write of ours this witness never answered
                 rc = x._call(fp, "get", full=True)
-            except (RemoteUnavailable, ReceiptRejected, OSError) as e:
+            except (RemoteUnavailable, ReceiptRejected, PinError, OSError) as e:   # its pin here is damaged: not used
                 fails[i] = f"{type(e).__name__}: {e}"
                 continue
             log = [tuple(e) for e in rc["chain"]]

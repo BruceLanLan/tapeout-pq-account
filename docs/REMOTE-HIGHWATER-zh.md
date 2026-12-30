@@ -4,6 +4,8 @@
 
 代码：`pq/remote_hw.py`。自测：`scripts/remote_hw_selftest.py`。`Signer` 的签名流程原样使用。第二轮复查后在 `pq/pqsig.py` 的 `Signer.recover` 开头加了 3 行（第 7 节 N1）；该文件同一天另有与本原型无关的修改。
 
+**2026-12-30：** 怎么装、怎么用看 [WITNESS](WITNESS-zh.md)；`scripts/witness.py` 可以监听内网或 VPN 地址，下面写的“只听 127.0.0.1”是原型的默认值。
+
 ## 1. 为什么做
 
 [签名器规范](SIGNER-SPEC-zh.md) 5.4 要求高水位放在和状态文件不同回滚域的单调存储里。5.4b 的结论是：在现有公开接口下，纯本地的手机签名器做不到，手机只能用远端高水位（5.4b 第 3 条），或者改用无状态主钥匙（STATELESS-TIER-zh.md）。

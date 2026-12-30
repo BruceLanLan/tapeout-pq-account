@@ -13,6 +13,8 @@ account, and it stays where it was made: a copy or a restored backup of it must 
   keys/kN       state of the N-th everyday key: kN.key the encrypted key, kN.tree a cache, kN.op.L what leaf L was asked to
                 sign, kN.signed.L the signed bytes        rotate.json, recover.json   a change under way
   out/          call data for `cast`
+  witnessN/     five witnesses on other computers (scripts/witness.py) with their secrets; keys/kN.witness says which set key N was
+                born with. That never changes: to replace a witness, rotate to a new key (rotate --witness ... five times)
 Exit 0 done, 1 refused or failed, 2 wrong command or no terminal, 3 waiting, or nobody can tell yet.
 NOT here: ERC-4337, evacuations signed days ahead, factory accounts, accounts whose keys are not WOTS+C and SLH-DSA (EVM).
 """
@@ -46,7 +48,8 @@ try:
     import account_roots as R
     import doctor
     import owner_v6 as O
-    from pq import backup_key as B, keyfile as KF, keytree as T, pqsig as PQ
+    import witness as W
+    from pq import backup_key as B, keyfile as KF, keytree as T, pqsig as PQ, remote_hw as RH
 except ImportError as e_:
     print(f"缺少 Python 包（{e_.name}），什么都没做。下一步：python3 scripts/doctor.py 会说明怎么安装", file=sys.stderr)
     sys.exit(1)
@@ -67,6 +70,7 @@ NFT, MULTI_TOKEN = F.sel("safeTransferFrom(address,address,uint256)"), F.sel("sa
 RESTORED = "从备份恢复的、或拷贝来的签名文件夹，绝不能拿来签名，即使它能打开：同一片叶子会签两次，钥匙就可能被人伪造"
 SLOW = 4                                                  # seconds until the owner is told which server is awaited
 SIGNED = []                                               # leaves that signed in this run: every refusal must say so
+WHERE = [""]                                             # the folder with the signed data
 WHICH = ["", ""]                                          # " --account PATH" unless it is the default place, " --rpc URL …" if given
 CD = f"先到工具的文件夹：cd {shlex.quote(ROOT)}"
 
@@ -163,6 +167,7 @@ class Ctx:
         p = os.path.abspath(os.path.expanduser(p))
         self.path = p if p.endswith(".json") else os.path.join(p, "account.json")
         self.dir = os.path.dirname(self.path)
+        WHERE[0] = os.path.join(self.dir, "out")
         WHICH[:] = [f" --account {shlex.quote(self.path)}" if how != "默认位置" else "", "" if getattr(a, "address", None) and a.cmd == "recover" else
                     "".join(f" --rpc {shown(u)}" for u in getattr(a, "rpc", None) or [])]
         say(f"账户文件（{how}）：{self.path}")
@@ -477,6 +482,111 @@ def recorded(sg):
     return sg
 
 
+def set_of(state: str) -> str:
+    """The folder of the five witnesses the key of this state file was born with, or ''. If the note is lost, the local mark has
+    no record of the key and nothing is signed (SIGNER-SPEC 5.4)."""
+    f = re.sub(r"\.r\d+$", "", state) + ".witness" if state else ""
+    if not f or not os.path.lexists(f):
+        return ""
+    note = None
+    with contextlib.suppress(Stop, OSError, ValueError):
+        note = read_json(f)
+    if not isinstance(note, dict) or not re.fullmatch(r"witness[1-9]\d*", str(note.get("set"))):
+        raise Stop(1, f"{f} 坏了：它记着这把日常钥匙用哪五台见证机器", '内容应该是 {"set": "witness1"} 这样的一行，数字照这个文件夹里的 witness 文件夹填；说不清就用备份钥匙')
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(state))), note["set"])
+
+
+NEW_SET = "加五个 --witness（五台都要能连上，可以有新的）；一时凑不齐，就加 --no-witness，以后再换"
+
+
+def mark_of(d: dict, state: str):
+    """The high-water mark of the key of this state file: five witnesses, or the file in this folder."""
+    where = set_of(state)
+    if not where:
+        return PQ.FileHighWater(d["mark"])
+    try:
+        return W.open_set(where)
+    except (W.Bad, OSError, RH.PinError, ValueError) as e:
+        if "same server" in str(e):                       # a name server that gives every name one address
+            raise Stop(3, "几台见证机器的名字现在指向同一个地址，多半是 VPN 或域名解析出了问题", "修好网络，再运行同一条命令") from None
+        raise Stop(1, f"见证机器的文件夹 {where} 缺了文件，或者坏了（{clean(e, 200)}）。这把日常钥匙离开它不能签名",
+                   f"不要用旧的拷贝补上。用备份钥匙：{ME} recover，{NEW_SET}") from None
+
+
+def choose_set(c: Ctx, d: dict) -> str:
+    """The witnesses of a key that is about to be made: those named now, else those of the present key, else none. A key that
+    had witnesses never gets a successor without them unless the owner says so."""
+    named = getattr(c.a, "witness", None) or ((c.setup or {}).get("witnesses") if not c.d else None)
+    if getattr(c.a, "no_witness", False):
+        say("！！这把新钥匙没有见证机器：文件夹被恢复成旧的，程序就不一定看得出来。")
+        return ""
+    if not named:
+        where = set_of(d.get("signer") or "")
+        had = d["witness"] if "witness" in d else glob.glob(glob.escape(c.at("witness")) + "[0-9]*")
+        if not where and not had:
+            if c.d and not d.get("signer"):
+                say("注意：这把新钥匙没有见证机器。以前用过、现在也要用，就停下（Ctrl-C），同一条命令加上五个 --witness。")
+            return ""
+        try:
+            W.open_set(where)
+            up = sum(not why for _, why in W.look_all(W.pairs_in(where), where))
+        except (W.Bad, OSError, ValueError, RH.RemoteHighWaterError):
+            raise Stop(1, "以前的日常钥匙有见证机器，但这里没有它们的文件，或者文件坏了，新钥匙不能沿用", f"同一条命令{NEW_SET}") from None
+        if up < W.W:
+            raise Stop(3, f"原来的五台见证机器现在只有 {up} 台正常，新钥匙不能沿用", f"等它们恢复，再运行同一条命令。等不及：同一条命令{NEW_SET}")
+        return where
+    pairs = [W.load(p) for p in named]
+    W.check_five(pairs)
+    say("正在问五台见证机器 …")
+    for name, why in W.look_all(pairs):
+        if why:
+            raise Stop(3, f"见证机器 {name} {why}。新配对时五台都要在", "修好它，或者换成另一台，再运行同一条命令")
+    for x in sorted(glob.glob(glob.escape(c.at("witness")) + "[0-9]*"), reverse=True):
+        with contextlib.suppress(W.Bad, OSError, ValueError, RH.RemoteHighWaterError):       # a damaged one is not used again
+            if not x.endswith(".part") and W.pairs_in(x) == pairs and W.open_set(x) and not any(why for _, why in W.look_all(pairs, x)):
+                return x
+    i = 1
+    while os.path.exists(c.at(f"witness{i}")):
+        i += 1
+    W.new_set(c.at(f"witness{i}"), pairs)
+    return c.at(f"witness{i}")
+
+
+def same_set(c: Ctx, j: "dict | None") -> None:
+    """A new key that was begun has its witnesses, or none: refuse a command that names others."""
+    if not j or not os.path.isfile(j["keyFile"]):         # none was finished: the next one takes what this command says
+        return
+    named, at = getattr(c.a, "witness", None), set_of(j["signer"])
+    if named and (not at or W.pairs_in(at) != [W.load(p) for p in named]) or at and getattr(c.a, "no_witness", False):
+        raise Stop(1, "上次开始的那把新钥匙，见证机器和这次写的不同。这在做钥匙时就定了，以后不能改", "不写 --witness 就接着用那一把；要换，加 --new-key")
+
+
+def witnesses(c: Ctx, then: list) -> int:
+    """What status says about them. Reads only; 1 if something is wrong."""
+    try:
+        where = set_of(c.d.get("signer") or "")
+        if not where and not (c.d.get("witness") and c.d.get("signer")):
+            return 0
+        W.open_set(where)
+        got = W.look_all(W.pairs_in(where), where)
+    except (Stop, W.Bad, OSError, ValueError, RH.RemoteHighWaterError) as e:
+        if "same server" in str(e):
+            say("！！见证机器的名字现在指向同一个地址，多半是 VPN 或域名解析出了问题。日常钥匙暂时不能签名。")
+            then.append("修好网络")
+            return 1
+        say("！！见证机器的文件夹或记录缺了，或者坏了：日常钥匙不能签名。" + (f"{e.why}。{e.then}。" if isinstance(e, Stop) else ""))
+        then.append(f"用备份钥匙：{ME} recover，{NEW_SET}")
+        return 1
+    bad = [f"{name}（{why}）" for name, why in got if why]
+    if not bad:
+        say("见证机器：5 台都正常。")
+        return 0
+    say(f"！！见证机器：{5 - len(bad)} 台正常。不正常的：" + "，".join(bad) + "。" + ("还能签名，但再坏一台就不能了。" if len(bad) == 1 else "少于 4 台，现在不能付款、不能否决、不能搬资产。"))
+    then.append(f"修好它。修不好就换一台：{ME} rotate，用五个 --witness 写上四台原来的和一台新的" if len(bad) == 1 else
+                f"让至少 4 台恢复。做不到就用备份钥匙：{ME} recover，{NEW_SET}")
+    return 1
+
+
 def signer(c: Ctx, key, path: str, s: dict):
     fd = os.open(path + ".signing", os.O_RDWR | os.O_CREAT, 0o600)     # owner_v6.py waits for this lock without a word
     try:
@@ -489,7 +599,7 @@ def signer(c: Ctx, key, path: str, s: dict):
     with warnings.catch_warnings():
         if not on:
             warnings.simplefilter("ignore", PQ.RollbackUnchecked)
-        return recorded(PQ.Signer(key, path, s["nonce"] if on else None, high_water=PQ.FileHighWater(c.d["mark"])))
+        return recorded(PQ.Signer(key, path, s["nonce"] if on else None, high_water=mark_of(c.d, path)))
 
 
 def everyday(c: Ctx, s: dict, reserve: bool = False):
@@ -743,9 +853,10 @@ def make_key(c: Ctx, d: dict, what: str, **extra):
             raise Stop(1, f"找不到新钥匙的文件 {j['keyFile']}，而这把钥匙已经签过东西", "把文件放回原处，再运行同一条命令")
         say(f"上次在新钥匙存盘之前中断了，它（{os.path.basename(j['signer'])}）什么都没签过，作废，重新生成一把。")
         j = None
-    led, hw = PQ.KeyLedger(d["ledger"]), PQ.FileHighWater(d["mark"])
-    sg = None
+    same_set(c, j)
+    led, sg = PQ.KeyLedger(d["ledger"]), None
     if j is None:
+        where = choose_set(c, d)
         word = new_secret(c, "new", "新的日常钥匙", d.get("keyFile"))
         i = 1
         while glob.glob(glob.escape(c.at("keys", f"k{i}")) + "*"):
@@ -753,9 +864,11 @@ def make_key(c: Ctx, d: dict, what: str, **extra):
         name = c.at("keys", f"k{i}")
         j = {"signer": name, "keyFile": name + ".key", **extra}
         write_json(path, j)
+        if where:                                         # before the key exists: it is never without its witnesses
+            write_json(name + ".witness", {"set": os.path.basename(where)})
         say(f"正在生成高度 {d['H']} 的新日常钥匙 …")
         key = T.build(T.new_key(d["H"]), name + ".tree")
-        sg = recorded(PQ.Signer.new(key, name, reserve=d["reserve"], ledger=led, high_water=hw))
+        sg = recorded(PQ.Signer.new(key, name, reserve=d["reserve"], ledger=led, high_water=mark_of(d, name)))
         KF.save_key(key, name + ".key.part", word)        # under its own name only when it is whole
         os.rename(name + ".key.part", name + ".key")
         settle(c.at("keys"))
@@ -767,7 +880,7 @@ def make_key(c: Ctx, d: dict, what: str, **extra):
                 key = open_key(j["keyFile"], word, tree_of(c, j["signer"]))
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore", PQ.RollbackUnchecked)     # not on the chain yet: nothing to compare with
-                    sg = recorded(PQ.Signer(key, j["signer"], high_water=hw))
+                    sg = recorded(PQ.Signer(key, j["signer"], high_water=mark_of(d, j["signer"])))
             O._saved(sg, (j["keyFile"], word))
             break
         except (KF.BadKeyFile, O.Refuse):
@@ -845,7 +958,7 @@ def install(c: Ctx, what: str, s: dict) -> int:
             raise Stop(1, f"恢复已经生效，日常钥匙是你的，但链上的备份钥匙（{h64(s['backupRoot'])}）不是你选的那把：小偷换上了他自己的。他随时能发起恢复，拿走账户",
                        f"这个账户只能用来搬走资产。马上：{ME} finalize --lost-backup 绑定新钥匙，再 {ME} evacuate --to 安全地址。他发起恢复，新钥匙最多否决两次")
         O.adopt(new_signer_of(c, j, s), PQ.KeyLedger(c.d["ledger"]), c.urls, c.d["chainId"], c.d["address"], c.d["codeHash"], ask, lost_backup=moving)
-        new = {**{k: j[k] for k in ("root", "pubSeed", "signer", "keyFile")}, "seen": None, "sinceBlock": j.get("block", c.d.get("sinceBlock"))}
+        new = {**{k: j[k] for k in ("root", "pubSeed", "signer", "keyFile")}, "witness": os.path.basename(set_of(j["signer"])) or None, "seen": None, "sinceBlock": j.get("block", c.d.get("sinceBlock"))}
         if what == "recover":
             new.update(recovered=j["root"], backupIndex=-1 if lost or j["newBackup"] is None else j["newBackup"], backupPk=None if lost else j["newBackupPk"])
             if j.get("newBackupFile") and not lost:       # evict: the stolen seed has no say any more
@@ -888,6 +1001,8 @@ def cmd_init(a) -> int:
             raise Stop(1, "这个文件夹会被自动同步，签名状态不能放在这里", "用 --account 选本机硬盘上不同步的文件夹")
         if os.path.isdir(c.dir) and set(os.listdir(c.dir)) - {".lock", ".DS_Store"}:
             raise Stop(1, f"{c.dir} 里已经有别的东西", "用 --account 选一个新的空文件夹")
+        if a.witness:                                     # before the folder is made
+            W.check_five([W.load(p) for p in a.witness])
     os.makedirs(c.at("keys"), mode=0o700, exist_ok=True)
     os.chmod(c.dir, 0o700)
     c.lock()
@@ -898,6 +1013,8 @@ def cmd_init(a) -> int:
     if st is None:
         st = {"chainId": a.chain, "rpcs": a.rpc, "H": a.height, "reserve": PQ.RESERVE, "backupFile": os.path.abspath(os.path.expanduser(a.backup_file)),
               "backupIndex": a.backup_index, "ledger": c.at("ledger"), "mark": c.at("mark"), "home": os.path.realpath(c.dir)}
+        if a.witness:
+            st["witnesses"] = [os.path.abspath(os.path.expanduser(p)) for p in a.witness]
         write_json(c.at("setup.json"), st)
         c.setup, c.cid = st, a.chain
     if "root" not in st:
@@ -905,7 +1022,7 @@ def cmd_init(a) -> int:
             if not os.path.exists(st[k]):
                 kind.create(st[k])
         _, _, j = make_key(c, st, "init")
-        st.update({k: j[k] for k in ("root", "pubSeed", "signer", "keyFile")}, markInode=os.stat(st["mark"]).st_ino)
+        st.update({k: j[k] for k in ("root", "pubSeed", "signer", "keyFile")}, witness=os.path.basename(set_of(j["signer"])) or None, markInode=os.stat(st["mark"]).st_ino)
         write_json(c.at("setup.json"), st)
     if "backupPk" not in st:
         seed = open_seed(c, st["backupFile"]) if os.path.exists(st["backupFile"]) else new_seed(c, st["backupFile"])
@@ -1050,7 +1167,7 @@ def cmd_accept(a) -> int:
     say("验收：两个 RPC 都要回答，还会用备份钥匙做一次演练（签名不发出，也不保存）。大约一分钟。")
     d = {"format": FORMAT, **{k: st[k] for k in ("chainId", "rpcs", "backupIndex", "reserve", "root", "pubSeed", "H", "signer", "keyFile", "ledger", "mark",
          "markInode", "home", "backupFile", "backupPk")}, "address": a.address, "verifier": exp["backup"]["verifier"], "recoveryDelay": exp["recoveryDelay"],
-         "deployTx": a.tx, "safeAddress": a.safe, "sender": a.sender}
+         "witness": st.get("witness"), "deployTx": a.tx, "safeAddress": a.safe, "sender": a.sender}
     seed = open_seed(c, os.path.abspath(os.path.expanduser(a.backup_file or st["backupFile"])))
     try:
         d["codeHash"] = O.accept(exp, a.address, a.tx, seed, st["backupIndex"], c.urls, ask)
@@ -1122,6 +1239,7 @@ def cmd_status(a) -> int:
         then.append(f"签名状态文件不见了：{ME} restored")
     else:
         say("这个文件夹里没有日常钥匙。")
+    wrong = max(wrong, witnesses(c, then))
     known = d["backupIndex"] >= 0 and d.get("backupPk") and s["backupRoot"] == backup_root(c, bytes.fromhex(d["backupPk"]))
     if s["backupRoot"] and mine and not known:
         wrong = 1
@@ -1685,7 +1803,7 @@ def rotate_stolen(c: Ctx, a, seen: tuple) -> int:
     key = everyday_key(c, c.d["keyFile"], tree_of(c, c.d["signer"]))
     new, proof, _ = make_key(c, c.d, "rotate")
     note_block(c, "rotate", up)
-    path, mark = c.d["signer"], PQ.FileHighWater(c.d["mark"])
+    path, mark = c.d["signer"], mark_of(c.d, c.d["signer"])
     old = O.Folder(key, path, mark)
     if not begun:
         with warnings.catch_warnings(), contextlib.suppress(PQ.StateLost):
@@ -1716,7 +1834,18 @@ def cmd_rotate(a) -> int:
         j = read_json(c.at("rotate.json"))
         if j and j.get("root") == O.b32(s["root"]).hex():
             return install(c, "rotate", s)
-        return rotate_stolen(c, a, seen)
+        same_set(c, j)
+        try:
+            return rotate_stolen(c, a, seen)
+        except RH.RemoteHighWaterError:                   # what is signed needs no witness any more
+            top = (1 << c.d["H"]) - 1
+            x = read_json(f"{last_of(c)}.signed.{top}") if last_of(c) else None
+            if not x or x.get("valid_until", 0) <= now():
+                raise
+            say("\n见证机器没有凑够 4 台，但最后一次换钥匙以前就签好了。下面是同一份，马上发，手续费给高。")
+            show(c, "last-rotation.data", c.d["address"], bytes.fromhex(x["data"]), x["gas"], x["valid_until"])
+            say(f"上链以后：{ME} landed 交易哈希")
+            return 0
     return rotate_normally(c, a, seen)
 
 
@@ -1727,6 +1856,7 @@ def rotate_normally(c: Ctx, a, seen: tuple) -> int:
     j = read_json(c.at("rotate.json"))
     if j and j.get("root") == O.b32(s["root"]).hex():
         return install(c, "rotate", s)
+    same_set(c, j)
     guard(c, reserve=True)
     if a.from_reserve:
         take_reserve(c, s)
@@ -1785,7 +1915,13 @@ def take_reserve(c: Ctx, s: dict) -> None:
             return
         i += 1
     key = everyday_key(c, c.d["keyFile"], tree_of(c, base))
-    PQ.Signer.recover(key, f"{base}.r{i}", s["nonce"], c.d["reserve"], ledger=PQ.KeyLedger(c.d["ledger"]), high_water=PQ.FileHighWater(c.d["mark"]))
+    mark = mark_of(c.d, base)
+    take = lambda: PQ.Signer.recover(key, f"{base}.r{i}", s["nonce"], c.d["reserve"], ledger=PQ.KeyLedger(c.d["ledger"]), high_water=mark)  # noqa: E731
+    try:
+        take()
+    except RH.WriteInFlight:                              # the lost state was cut off while it told the witnesses. It is gone, as the
+        mark.settle(PQ.KeyLedger.fingerprint(key))        # owner just said: finish that write, so its leaf counts as used, and go on
+        take()
     c.save(signer=f"{base}.r{i}")
 
 
@@ -1870,6 +2006,7 @@ def cmd_recover(a, c: Ctx = None) -> int:
     j = read_json(c.at("recover.json"))
     if j and j.get("root") == O.b32(s["root"]).hex():
         return install(c, "recover", s)
+    same_set(c, j)
     if s["pendingRoot"]:
         kind = pending_is(c, s)
         if kind == "mine":                                # the key says so too, with the seal on what is stored
@@ -1951,6 +2088,7 @@ def cmd_evict(a) -> int:
     j = read_json(c.at("recover.json"))
     if j and j.get("root") == O.b32(s["root"]).hex():
         return install(c, "recover", s)
+    same_set(c, j)
     kind, foreign = pending_is(c, s), bool(s["pendingRoot"])
     if kind == "mine" and pending_is(c, s, new_signer_of(c, j, s)) == "mine":
         mark_own(c, s)
@@ -2185,6 +2323,10 @@ def cmd_card(a) -> int:
     main = d["chainId"] == 56                             # the main processor and its transistors are there
     circ, trans, ids = (checksum(PROCESSOR), checksum(TRANSISTORS), "0,1") if main else ("________________", "________________", "______________________")
     names = "                                   （编号 0 是 NAND，1 是 LATCH；写命令时只写 0,1）\n" if main else ""
+    where, helpers = set_of(d.get("signer") or ""), ""
+    if where:
+        with contextlib.suppress(W.Bad, OSError, ValueError):
+            helpers = "  见证机器          " + "，".join(p["name"] for p in W.pairs_in(where)) + "\n                    （五份配对文件是秘密，另一份在：________________。换电脑恢复时，命令后面加五个 --witness 配对文件）\n"
     text = f"""抗量子账户 恢复卡                                        打印日期 {time.strftime('%Y-%m-%d')}
 （没有秘密，可以打印。口令不要写在这张纸上。）
 
@@ -2214,7 +2356,7 @@ RPC 地址      {rpcs}
   备份种子文件      离线介质，在：________________
   account.json      另一份在：________________
   两个口令          分开写在纸上，在：________________（不写口令本身）
-
+{helpers}
 收到“有人发起恢复”的告警，第一个小时
   0. {CD}
   1. 问清楚是不是自己或家人发起的。说不清就当失窃处理。
@@ -2331,7 +2473,14 @@ def explain(e: BaseException):
     """(exit code, what is wrong, what next)"""
     if isinstance(e, Stop):
         return e.code, e.why, e.then
+    if isinstance(e, W.Bad):
+        return 2, *e.args
     m, x = clean(e), e
+    if isinstance(e, RH.RemoteHighWaterError):            # witnesses: never a hint to a reserved leaf, only to the backup key
+        if isinstance(e, RH.PinError):
+            return 1, f"这台电脑上记见证机器的文件坏了（{clean(e, 200)}）", f"{ME} status"
+        return 3, "见证机器没有凑够 4 台的确认，所以没有放出签名。可能是断网、关机，也可能有机器的记录不对", \
+            f"{ME} status 看是哪几台。恢复以后运行同一条命令，会接着做，不会多用叶子。以前签好的数据还在 {WHERE[0] or 'out'} 文件夹里，照样能发。一直凑不够，就用备份钥匙（要等满等待期）"
     while x and not hasattr(x, "server"):
         x = x.__cause__ or x.__context__
     who = f" {x.server}" if x else ""
@@ -2443,6 +2592,11 @@ def parser() -> argparse.ArgumentParser:
             q.add_argument("--rpc", action="append", metavar="URL", help="只在这一次改用这些 RPC（至少两个不同运营方）；要一直改，就改 account.json 里的 rpcs" if name != "init" else "RPC 地址，至少写两个，来自不同运营方")
         if yes:
             q.add_argument("--yes", action="store_true", help="不问 yes；只在本机测试链 31337 上有效")
+        if name in ("init", "rotate", "recover", "evict"):
+            g = q.add_mutually_exclusive_group()
+            g.add_argument("--witness", metavar="PAIR", action="append", help="见证机器的配对文件，正好写五次（docs/WITNESS-zh.md）；" + ("以后不能改" if name == "init" else "不写就沿用现在的"))
+            if name != "init":
+                g.add_argument("--no-witness", action="store_true", help="新钥匙不用见证机器（不建议）")
         if minutes:
             q.add_argument("--minutes", type=int, default=minutes, help=f"签名的有效期，6 到 1440 分钟（默认 {minutes}）")
         return q

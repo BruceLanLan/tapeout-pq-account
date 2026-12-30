@@ -452,9 +452,10 @@ class HighWaterServer:
     MAC is what the signer trusts (a TLS certificate alone would not count under SIGNER-SPEC 5.4b item 3)."""
 
     def __init__(self, directory: str, secret: bytes, host: str = LOOPBACK, port: int = 0,
-                 request_timeout: float = 10.0, request_deadline: float = 30.0, max_connections: int = 512):
-        if host != LOOPBACK:
-            raise ValueError("the prototype server binds 127.0.0.1 only")
+                 request_timeout: float = 10.0, request_deadline: float = 30.0, max_connections: int = 512,
+                 allow_remote: bool = False):
+        if host != LOOPBACK and not allow_remote:
+            raise ValueError("this server binds 127.0.0.1 only, unless allow_remote is given (scripts/witness.py --listen)")
         self.store = LogStore(directory, secret)
         handler = type("Handler", (_Handler,), {"store": self.store, "timeout": request_timeout,
                                               "deadline": request_deadline})
@@ -474,7 +475,7 @@ class HighWaterServer:
 
     @property
     def url(self) -> str:
-        return f"http://{LOOPBACK}:{self.httpd.server_address[1]}"
+        return "http://%s:%d" % self.httpd.server_address[:2]
 
     def start(self) -> "HighWaterServer":
         self._thread = threading.Thread(target=self.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)

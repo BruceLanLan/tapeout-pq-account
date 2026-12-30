@@ -2,7 +2,7 @@
 
 [English below](#english)
 
-量子计算机如果真的能破解今天的钱包，TapeOut 的持有者该怎么办？这是我个人研究的答案，全部公开：合约、签名器、工具、测试和手册。拿去用、改、挑错都可以，MIT 许可。
+量子计算机如果真的能破解今天的钱包，TapeOut 的持有者该怎么办？这是我个人研究的答案，全部公开：合约、签名器、见证机器、监控、工具、测试和手册。拿去用、改、挑错都可以，MIT 许可。
 
 > **先看这三句**
 > - **未经第三方审计，只做过 AI 代理审查。不要放真实资产。**
@@ -18,6 +18,7 @@ TapeOut 的核心合约从不验签，只看是谁在调用。所以核心一行
 | **日常钥匙**（WOTS+C） | 付款用，只依赖 keccak。每个编号只能签一次 |
 | **备份钥匙**（SLH-DSA） | 不能直接付款，只能申请换钥匙。**但换成功就等于拿到整个账户**，所以同样要保管好 |
 | **等待期**（3 到 90 天） | 换钥匙不会马上生效。日常钥匙能否决两次；第三次要等三倍时间，不能再否决 |
+| **见证机器**（5 台里要 4 台，可选） | 帮日常钥匙记住签到第几号，防止电脑从备份恢复后重复签名 |
 
 **等待期要有人盯着才有用。** 备份钥匙被偷后没人理会，小偷等满时间就能拿走账户。监控工具在 `scripts/watch_notify.py`。
 
@@ -32,8 +33,10 @@ BSC 测试网，2026-12-23 到 12-26，这一轮 24 笔成功，1 笔失败（�
 
 | 你想 | 看这里 |
 |---|---|
+| **从头到尾看懂整套方案** | [docs/SOLUTION-zh.md](docs/SOLUTION-zh.md) |
 | 一页看懂方案 | [docs/FINAL-PLAN-zh.md](docs/FINAL-PLAN-zh.md) |
 | 照着做一遍 | [docs/OWNER-GUIDE-zh.md](docs/OWNER-GUIDE-zh.md) |
+| 装 5 台见证机器 | [docs/WITNESS-zh.md](docs/WITNESS-zh.md) |
 | 查自己的旧地址：有什么、哪些搬不走（加两个 `--history` 还能查给过谁授权） | 本页“只想查一下自己的旧地址”；细节见 [docs/MIGRATION-zh.md](docs/MIGRATION-zh.md) 第 2a 节 |
 | 想清楚换新账户，还是等原地址升级 | [docs/ADDRESS-UPGRADE-zh.md](docs/ADDRESS-UPGRADE-zh.md) |
 | 看合约 | [src/PqAccount.sol](src/PqAccount.sol)、[src/SlhDsaVerifier.sol](src/SlhDsaVerifier.sol) |
@@ -80,7 +83,7 @@ python3 scripts/owner_v6_selftest.py
 ## 要放真实资产，还差什么
 
 1. **硬件签名设备。** 日常钥匙的编号绝不能重复用，设备断电、回滚后也要记得住。这里只有软件版和模拟。
-2. **真正分开的多台见证机器。**
+2. **5 台真正分开的见证机器。** 程序有了，机器要您自己准备。到现在只在一台电脑上用 5 个独立程序测过，没有在真实外网上长期跑过。
 3. **第三方审计。** 我自己没有这个计划。
 
 欢迎有能力的人接着做。
@@ -92,7 +95,7 @@ python3 scripts/owner_v6_selftest.py
 <a name="english"></a>
 # A gift to the TapeOut community: a post-quantum account
 
-What should TapeOut holders do if a quantum computer can break today's wallets? This is my personal answer, in the open: contracts, signer, tools, tests and guides. Use it, change it, find its faults. MIT licence.
+What should TapeOut holders do if a quantum computer can break today's wallets? This is my personal answer, in the open: contracts, signer, witnesses, monitoring, tools, tests and guides. Use it, change it, find its faults. MIT licence.
 
 > **Read this first**
 > - **Not audited by any third party; reviewed by AI agents only. Do not put real assets in it.**
@@ -103,6 +106,7 @@ TapeOut's core contracts never verify a signature, they only look at who is call
 
 - **Everyday key (WOTS+C)**: pays, relies on keccak only. Each index signs once.
 - **Backup key (SLH-DSA)**: cannot pay, can only ask for new keys. **Once that succeeds it controls the whole account**, so guard it as well.
+- **Witnesses (optional, 4 of 5)**: small programs on five other computers that remember which index was used, so a computer restored from a backup cannot sign one index twice. So far tested as five processes on one computer only ([WITNESS](docs/WITNESS-zh.md)).
 - **Waiting period (3 to 90 days)**: the everyday key can veto twice. The third request waits three times as long and cannot be vetoed. The wait helps only if somebody watches the account (`scripts/watch_notify.py`).
 
 On BSC testnet, 2026-12-23 to 12-26: 24 transactions succeeded and 1 failed (cause known), from deployment to a recovery that took effect after 3 days. A direct payment costs 155,427 gas with a small key tree. Links: [CHAPEL-FINAL](docs/CHAPEL-FINAL-zh.md).
@@ -111,6 +115,6 @@ Run it: the commands above. Most guides are in Chinese; the contracts and code c
 
 `scripts/wallet_checkup.py` is read-only: it lists what an old TapeOut address holds on BSC mainnet and what will **not** move with the assets: unwithdrawn balances in the transistor contracts and processor creator income. Unredeemed design commitments also stay behind, and the tool cannot see those ([MIGRATION](docs/MIGRATION-zh.md), section 2a). Use the four commands under “只想查一下自己的旧地址”; the RPC operators see your IP and the address. The result is a list, not a call to move anything now. Anyone who asks for your private key or seed phrase is a scammer.
 
-Still missing before real assets: a hardware signer that never forgets a used index, witnesses on truly separate machines, and a third-party audit (I have no plan for one).
+Still missing before real assets: a hardware signer that never forgets a used index, five truly separate machines for the witnesses, and a third-party audit (I have no plan for one).
 
 Not included: roadmap, drafts, older contracts, and some experiment and stress-test scripts that the documents mention. Commit ids in the documents refer to the unpublished development repository.

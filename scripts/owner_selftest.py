@@ -3,7 +3,9 @@
 and the command in the alert run as they are. "journey": open, pay, a failure inside, a thief, a rotation, a lost state, a
 lost computer. "kills": the program is killed at each step of rotate and recover, then started again. "stolen": a thief has
 used the everyday key, or copies the owner's recovery; and two accounts. "evict": the backup key is
-stolen, the everyday key is not. "evict2" is the other half of its kills. "nft": ERC-721 and ERC-1155 out of the account. Three at a time. At the end all output and every file is searched for the seeds and passphrases.
+stolen, the everyday key is not. "evict2" is the other half of its kills. "nft": ERC-721 and ERC-1155 out of the account.
+"witness": the everyday key needs four of five witnesses, each a process of its own: gone, killed, set back, replaced, an old folder.
+"witness2": files about them damaged, two gone for good, the thief at work, cut off half way through telling them. Three at a time. At the end all output and every file is searched for the seeds and passphrases.
 Usage: python3 scripts/owner_selftest.py   (needs forge build, anvil, cast, OpenSSL >= 3.5). TEST keys, about 10 minutes."""
 import glob, http.server, json, os, pty, re, select, shlex, shutil, signal, site, socket, stat, subprocess, sys, tempfile, threading, time  # noqa: E401
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -18,7 +20,7 @@ if len(sys.argv) == 1:
     part = lambda x: subprocess.Popen([sys.executable, "-W", "ignore", __file__, x])  # noqa: E731
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(3) as pool:                                            # three at a time: each part uses a core
-        sys.exit(max(pool.map(lambda x: abs(part(x).wait()), ("stolen", "evict", "journey", "kills", "evict2", "nft"))))
+        sys.exit(max(pool.map(lambda x: abs(part(x).wait()), ("stolen", "evict", "journey", "kills", "evict2", "nft", "witness", "witness2"))))
 PART, OWNER = sys.argv[1], os.path.join(HERE, "owner.py")
 HOOK, H, CID = "TAPEOUT_PQ_TEST_31337_PASSPHRASES", 4, 31337
 W = {"k": "everyday one two three four", "k2": "second key five six seven", "b": "backup seed eight nine ten", "b2": "another seed eleven twelve"}
@@ -113,13 +115,13 @@ def get(name):
     return O.look(urls, acct()["address"])[0][name]
 
 
-def open_account(home, delay=7):
+def open_account(home, delay=7, more=()):
     """init, the verifier, deploy-data, accept, by the printed lines. Returns the account's address."""
     usb = os.path.join(TMP, os.path.basename(home) + "-usb")
     os.makedirs(home)
     os.makedirs(usb)
     seed = usb + "/seed.json"
-    own("init", "--chain", CID, "--rpc", urls[0], "--rpc", urls[1], "--height", H, "--backup-file", seed, home=home, secrets=words("k"), has="读回来核对过")
+    own("init", "--chain", CID, "--rpc", urls[0], "--rpc", urls[1], "--height", H, "--backup-file", seed, *more, home=home, secrets=words("k"), has="读回来核对过")
     own("init", home=home, has="读回来核对过")                                    # started again: nothing new
     v = cast(own("deploy-data", home=home, has="验证备份钥匙的合约"), home)["contractAddress"]
     d = cast(own("deploy-data", "--delay-days", delay, "--verifier", v, home=home, has=(f"建议 {O.SHORT_DELAY // 86400} 天以上", f"3 倍时间（{3 * delay} 天）", "谁也挡不住")), home)
@@ -228,7 +230,7 @@ target, when, nth = sys.argv[1], sys.argv[2], int(sys.argv[3])
 sys.argv = ["owner.py"] + sys.argv[4:]
 import owner
 where, name = target.rsplit(".", 1)
-where = eval(where, {"owner": owner, "O": owner.O, "PQ": owner.PQ, "KF": owner.KF, "T": owner.T, "os": os})
+where = eval(where, {"owner": owner, "O": owner.O, "PQ": owner.PQ, "RH": owner.RH, "KF": owner.KF, "T": owner.T, "os": os})
 real, seen, last = getattr(where, name), [], owner.O.last_rotation
 on = [not when.startswith("last ")]                       # "last before": counted from the moment last_rotation() is called
 when = when.split()[-1]
@@ -1360,6 +1362,314 @@ def nft():
     ok("将要签名" not in t, "said before the yes")
 
 
+class Five:
+    """Witnesses as processes of their own, by the command line their owners use."""
+    def __init__(self, k):
+        self.dirs, self.pairs, self.procs = [], [], []
+        for i in range(k):
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                port_ = s.getsockname()[1]
+            self.dirs.append(f"{TMP}/w{i}")
+            self.cli("setup", self.dirs[i], "--name", f"m{i}", "--port", port_)
+            self.pairs.append(f"{TMP}/m{i}.pair.json")
+            open(self.pairs[i], "w").write(self.cli("pair", self.dirs[i]))
+            self.procs.append(None)
+            self.up(i)
+
+    def cli(self, *a):
+        r = subprocess.run([sys.executable, os.path.join(HERE, "witness.py"), *map(str, a)], capture_output=True, text=True)
+        ok(r.returncode == 0, f"witness.py {a}: {r.stderr}")
+        return r.stdout
+
+    def up(self, *which):
+        for i in which:
+            self.procs[i] = subprocess.Popen([sys.executable, os.path.join(HERE, "witness.py"), "run", self.dirs[i]], stdout=subprocess.PIPE, text=True)
+            ok("上运行" in self.procs[i].stdout.readline(), "a witness runs")
+
+    def down(self, *which):
+        for i in which:
+            self.procs[i].kill()
+            self.procs[i].wait()
+
+    def args(self, *which):
+        return [x for i in which for x in ("--witness", self.pairs[i])]
+
+
+def tree(folder):
+    """What the files hold, but for locks."""
+    return {os.path.relpath(os.path.join(d, f), folder): open(os.path.join(d, f), "rb").read() for d, _, fs in os.walk(folder) for f in fs if "lock" not in f and not f.endswith(".signing")}
+
+
+def witnesses():
+    w = Five(7)
+    try:
+        (_witnesses if PART == "witness" else _trouble)(w)
+    finally:
+        w.down(*range(7))
+
+
+def _trouble(w):
+    """Each story starts from the same day: the chain, the owner's folder (in place) and the witnesses go back together."""
+    addr, seed = open_account(HOME, more=w.args(0, 1, 2, 3, 4))
+    settled(own("pay", SHOP, "0.1"))
+    box, k1, home, snap = HOME + "/tapeout-pq-owner", acct()["signer"], {}, [A.rpc(url, "evm_snapshot", [])]
+    here = lambda: {os.path.join(d, f): open(os.path.join(d, f), "rb").read() for x in [box, *w.dirs] for d, _, fs in os.walk(x) for f in fs}  # noqa: E731
+
+    def put(files):
+        for f in set(here()) - set(files):
+            os.remove(f)
+        for f, raw in files.items():
+            os.makedirs(os.path.dirname(f), 0o700, exist_ok=True)
+            with open(f, "wb") as out:                                            # the same inode: `mark` knows its own
+                out.write(raw)
+            os.chmod(f, 0o600)
+    home.update(here())
+
+    def story(chain=True):
+        w.down(*range(7))
+        for x in glob.glob(box + "/witness*"):
+            if x != box + "/witness1":
+                shutil.rmtree(x)
+        put(home)
+        w.up(*range(7))
+        if chain:
+            A.rpc(url, "evm_revert", [snap[0]])
+            snap[0] = A.rpc(url, "evm_snapshot", [])
+            mine(1)
+
+    def write(f, text):
+        with open(f, "w") as out:
+            out.write(text)
+
+    # ---- signed, not sent, and the folder goes back: only the witnesses can know
+    old = {f: raw for f, raw in here().items() if f.startswith(box)}
+    own("pay", SHOP, "0.2")
+    now_ = {f: raw for f, raw in here().items() if not f.startswith(box)}
+    put({**now_, **old})
+    own("pay", SAFE, "0.3", code=1, has=("没有签任何东西", "restored"))
+
+    # ---- files about the witnesses are damaged: named, never "the RPC", never a fall back
+    story()
+    write(box + "/witness1/seen.json", "{")
+    own("status", code=1, has=("日常钥匙不能签名", "recover", "--no-witness"))
+    own("pay", SHOP, "0.1", code=1, has=("见证机器的文件夹", "备份钥匙"))
+    story()
+    write(box + "/witness1/pin2.json", "{")
+    own("status", code=1, has=("4 台正常", "m2（这台电脑上记它的文件坏了）"))
+    settled(own("pay", SHOP, "0.1"))                                              # as good as one that is gone
+    t = own("rotate", *w.args(0, 1, 2, 3, 4), has="签好了")
+    settled(t)
+    ok(acct()["witness"] == "witness2", "the same five again, with new pins: not in the damaged folder")
+    own("status", has="5 台都正常")
+    for text in ("{}", '{"set": 5}', '{"set": "../x"}', "x"):
+        story()
+        write(k1 + ".witness", text)
+        own("status", code=1, has=("日常钥匙不能签名", "坏了"))
+        own("pay", SHOP, "0.1", code=1, has=("坏了", "没有签任何东西"))
+
+    # ---- the folder or the note is lost: a new key without witnesses only if the owner says so
+    more = ("--backup-file", seed, "--new-backup", 1)
+    for gone in (box + "/witness1", k1 + ".witness"):
+        story()
+        os.rename(gone, TMP + "/gone")
+        own("status", code=1, has="日常钥匙不能签名")
+        own("recover", *more, code=1, has=("新钥匙不能沿用", "--no-witness", "没有签任何东西"))
+        if gone.endswith(".witness"):                                             # an account.json that does not say it either: the folder does
+            write(box + "/account.json", json.dumps({k: v for k, v in acct().items() if k != "witness"}))
+            own("recover", *more, code=1, has="新钥匙不能沿用")
+        (shutil.rmtree if os.path.isdir(TMP + "/gone") else os.remove)(TMP + "/gone")
+    own("recover", *more, *w.args(0, 1, 2, 3, 6), has="签好了")
+
+    # ---- two are gone for good: the way out is named, and it works at once
+    story()
+    w.down(3, 4)
+    own("status", code=1, has=("3 台正常", "recover", "--no-witness"))
+    own("recover", *more, code=3, has=("只有 3 台正常", "五个 --witness", "--no-witness"))
+    own("recover", *more, *w.args(0, 1, 2, 3, 5), code=3, has=("m3 没有回应", "换成另一台"))
+    ok(not glob.glob(box + "/keys/k2*"), "no half a key was left")
+    t = own("recover", *more, "--no-witness", has=("没有见证机器", "签好了"))
+    own("recover", *more, *w.args(0, 1, 2, 5, 6), code=1, has="以后不能改")
+    ok(data_of(own("recover", *more)) == data_of(t), "the same recovery again")
+    cast(t)
+    mine()
+    delay_over(addr)
+    cast(own("finalize"))
+    mine()
+    own("finalize", has="完成")
+    ok(acct()["witness"] is None, "no witnesses, as he said")
+    settled(own("pay", SHOP, "0.1", secrets=words("k", "k2")), secrets=words("k", "k2"))
+
+    # ---- the backup key is stolen: evict has the same choice, and a veto needs four
+    story()
+    pend = thief(seed, "thief-w")
+    settled(own("veto", "--pending", f"0x{pend:064x}"))
+    story()
+    thief(seed, "thief-w2")
+    os.makedirs(TMP + "/usb2")
+    own("backup", "new", "--backup-file", TMP + "/usb2/seed.json", secrets={**words(), "backup": W["b2"], "backup-again": W["b2"]})
+    w.down(4)
+    t = own("evict", "--new-seed", TMP + "/usb2/seed.json", has="签好了")
+    w.down(3)
+    own("evict", "--new-seed", TMP + "/usb2/seed.json", code=3, has=("没有凑够 4 台", "以前签好的数据还在"))
+    ok(json.load(open(json.load(open(box + "/recover.json"))["signer"] + ".witness")) == {"set": "witness1"}, "the new key keeps the five")
+
+    # ---- the everyday key is stolen and used: the last rotation, and again when two are gone
+    story()
+    key, d = KF.open_key(acct()["keyFile"], W["k"]), acct()
+    leaf = get("nonce") + 2
+    op = O.V.ExecOp(CID, addr, get("epoch"), leaf, int(time.time()) + 3000, SHOP, 1, 3_000_000, b"", max_nonce=leaf)
+    m = op.digest()
+    A.rpc(url, "eth_sendTransaction", [{"from": RICH, "to": addr, "data": "0x" + op.calldata(O.V.wots_proof(*key.sign_salted(leaf, m, key.grind(m)[0]))).hex(), "gas": hex(5_000_000)}])
+    mine()
+    ok(get("nonce") == leaf + 1, "the thief has used a leaf")
+    w.down(3)
+    yes = "no\n" * 3 + "yes\n"
+    t = own("rotate", "--stolen", stdin=yes, has="现在就发")
+    w.down(4)
+    ok(data_of(own("rotate", "--stolen", has="以前就签好了")) == data_of(t), "what is signed is shown without the witnesses")
+    w.up(3, 4)
+    settled(t)
+    ok(acct()["witness"] == "witness1" and acct()["root"] != d["root"], "the new key is in place")
+
+    # ---- cut off while it tells the witnesses (two of five know), and then the state is lost: one reserved leaf, nothing twice
+    for nth in (1, 2, 3, 5):
+        story()
+        killed(("RH.RemoteHighWater.cas", "after", nth), "pay", SHOP, "0.1")
+        settled(own("pay", SHOP, "0.1"))
+    story()
+    killed(("RH.RemoteHighWater.cas", "after", 2), "pay", SHOP, "0.1")
+    for f in glob.glob(k1 + "*"):
+        if f in (k1, k1 + ".pending"):
+            os.remove(f)
+    settled(own("rotate", "--from-reserve", stdin="台账和高水位都是原件 别处也没有人再用这把钥匙\nyes\n", has="签好了"))
+    own("status", has="5 台都正常")
+    ok(d["witness"] == "witness1", "account.json names the set")
+
+
+def _witnesses(w):
+    box = HOME + "/tapeout-pq-owner"
+    first = ["init", "--chain", CID, "--rpc", urls[0], "--rpc", urls[1], "--height", H, "--backup-file", TMP + "/no.json"]
+    own(*first, *w.args(0, 1, 2, 3), home=TMP + "/home9", code=2, has="正好 5 台")
+    own(*first, *w.args(0, 1, 2, 3, 3), home=TMP + "/home9", code=2, has="一样")
+    addr, seed = open_account(HOME, more=w.args(0, 1, 2, 3, 4))
+    k1, folder = acct()["signer"], box + "/witness1"
+    ok(json.load(open(k1 + ".witness")) == {"set": "witness1"} and os.path.isdir(folder) and not open(acct()["mark"]).read(), "the key was born with five witnesses; the local mark knows nothing")
+    ok(not any(json.load(open(p))["secret"] in open(box + "/account.json").read() + "\n".join(LOG) for p in w.pairs), "their secrets are neither printed nor in account.json")
+    own("status", has=("见证机器：5 台都正常", "没有要做的事"))
+    own("card", has=("见证机器", "m0，m1，m2，m3，m4", "五个 --witness"))
+    settled(own("pay", SHOP, "0.1"))
+
+    # ---- one gone: goes on. Two gone: nothing is signed, no leaf is lost, and never a word about `recover` as the next step
+    w.down(1)
+    own("status", code=1, has=("4 台正常", "m1（没有回应）", "再坏一台就不能了"))
+    settled(own("pay", SHOP, "0.1"))
+    w.down(2)
+    own("status", code=1, has=("3 台正常", "不能付款"))
+    was = state()
+    for cmd in (("pay", SHOP, "0.1"), ("evacuate", "--to", SAFE), ("rotate",), ("drill", "--backup-file", seed)):
+        t = own(*cmd, code=3, has=("没有凑够 4 台", "没有签任何东西", "同一条命令"))
+        ok("restored" not in t.split("停下")[-1] and "recover" not in t, f"{cmd}: no wrong advice")
+    ok(state() == was, "nothing was used")
+    w.up(1, 2)
+    own("status", has="5 台都正常")
+
+    # ---- they go away in the middle of an evacuation: the same bytes afterwards, no leaf lost
+    token()
+    at = state()["next"]
+    killed(("PQ.Signer.sign", "before", 2), "evacuate", "--to", SAFE, "--token", TOKEN)
+    signed = {k: v["digest"] for k, v in state()["used"].items() if v["digest"]}
+    t = own("evacuate", "--to", SAFE, "--token", TOKEN)
+    ok(all(state()["used"][k]["digest"] == v for k, v in signed.items()) and state()["next"] == at + 2, "cut off, run again: two leaves for two assets")
+    ok(data_of(own("evacuate", "--to", SAFE, "--token", TOKEN)) == data_of(t), "and the same bytes again")
+    for x in [x for x in t.splitlines() if x.startswith("cast send ")]:
+        settled(x)
+    A.rpc(url, "anvil_setBalance", [addr, hex(5 * 10**18)])
+
+    # ---- an old copy of the whole folder put back in place: every local file fits, the witnesses say no
+    old = tree(box)
+    settled(own("pay", SHOP, "0.2"))
+    true = tree(box)
+    for name, raw in old.items():                                                 # the same files (inodes) hold the old bytes: the hint in_place() sees nothing
+        with open(os.path.join(box, name), "r+b") as f:
+            f.write(raw)
+            f.truncate()
+    out = own("pay", SHOP, "0.3", code=1)
+    ok("没有签任何东西" in out, "an old folder signs nothing")
+    for name, raw in true.items():
+        p = os.path.join(box, name)
+        if os.path.exists(p):
+            with open(p, "r+b") as f:
+                f.write(raw)
+                f.truncate()
+    for name in set(tree(box)) - set(true):
+        os.unlink(os.path.join(box, name))
+    own("status", has=("5 台都正常", "没有要做的事"))
+
+    # ---- the note is taken away, or names a set that is gone: the key does not fall back to the file here
+    note = open(k1 + ".witness").read()
+    os.unlink(k1 + ".witness")
+    ok("没有签任何东西" in own("pay", SHOP, "0.1", code=1), "no note: refused")
+    open(k1 + ".witness", "w").write(note)
+    os.chmod(k1 + ".witness", 0o600)
+    os.rename(folder, folder + "x")
+    own("pay", SHOP, "0.1", code=1, has=("缺了文件", "备份钥匙"))
+    own("status", code=1, has="日常钥匙不能签名")
+    os.rename(folder + "x", folder)
+
+    # ---- a witness set back to its backup is outvoted and named; it is replaced by a rotation, one that names five
+    w.down(4)
+    shutil.copytree(w.dirs[4], w.dirs[4] + "-backup")
+    w.up(4)
+    settled(own("pay", SHOP, "0.1"))
+    w.down(4)
+    shutil.rmtree(w.dirs[4])
+    shutil.move(w.dirs[4] + "-backup", w.dirs[4])
+    w.up(4)
+    own("status", code=1, has=("4 台正常", "m4（", "五个 --witness"))
+    settled(own("pay", SHOP, "0.1"))
+    w.down(5)
+    own("rotate", *w.args(0, 1, 2, 3, 5), code=3, has=("m5 没有回应", "没有签任何东西"))
+    w.up(5)
+    t = own("rotate", *w.args(0, 1, 2, 3, 5), has="签好了")
+    own("rotate", *w.args(0, 1, 2, 3, 4), code=1, has="以后不能改")
+    ok(data_of(own("rotate", *w.args(0, 1, 2, 3, 5))) == data_of(t), "started again: the same bytes")
+    settled(t)
+    k2 = acct()["signer"]
+    ok(k2 != k1 and json.load(open(k2 + ".witness")) == {"set": "witness2"} and json.load(open(k1 + ".witness")) == {"set": "witness1"}, "a new key, a new set; the old key keeps its own")
+    new = words("k", "k2")
+    own("status", has="5 台都正常")
+    settled(own("pay", SHOP, "0.1", secrets=new), secrets=new)
+
+    # ---- the state file is lost: one reserved leaf, counted by the witnesses; cut off, it is not counted twice
+    os.rename(k2, k2 + "-lost")
+    own("pay", SHOP, "0.1", code=1, secrets=new)
+    w.down(0, 1)
+    own("rotate", "--from-reserve", code=3, secrets=new, stdin="台账和高水位都是原件 别处也没有人再用这把钥匙\nyes\n", has="没有凑够 4 台")
+    w.up(0, 1)
+    settled(own("rotate", "--from-reserve", secrets=new, stdin="台账和高水位都是原件 别处也没有人再用这把钥匙\nyes\n", has="签好了"), secrets=new)
+    ok(json.load(open(acct()["signer"] + ".witness")) == {"set": "witness2"}, "without --witness the new key keeps the set")
+    ledger = [json.loads(x) for x in open(acct()["ledger"])]
+    ok(sum("recovery" in json.dumps(e) for e in ledger) <= 1, "one recovery counted")
+    settled(own("pay", SHOP, "0.1"))
+
+    # ---- the computer is gone: account.json, the seed and five witnesses, one of them new
+    other = TMP + "/home3"
+    os.makedirs(other)
+    shutil.copy(box + "/account.json", TMP + "/saved.json")
+    t = own("recover", "--from", TMP + "/saved.json", "--account", other + "/tapeout-pq-owner", "--backup-file", seed, "--new-backup", 1, *w.args(1, 2, 3, 5, 6), home=other, has="签好了")
+    send(t, other)
+    mine()
+    delay_over(addr)
+    cast(own("finalize", home=other), other)
+    mine()
+    own("finalize", home=other, has="完成")
+    own("status", home=other, has="5 台都正常")
+    settled(own("pay", SHOP, "0.1", home=other, secrets=words("k", "k2")), home=other, secrets=words("k", "k2"))
+    private(other)
+    private(HOME)
+
+
 s_ = socket.socket()
 s_.bind(("127.0.0.1", 0))
 port = s_.getsockname()[1]
@@ -1381,7 +1691,7 @@ try:
     RICH = A.rpc(url, "eth_accounts", [])[0]
     A.rpc(url, "anvil_setCode", [O.EP, "0x" + open(os.path.join(A.ROOT, "test/fixtures/entrypoint-v07.bin"), "rb").read().hex()])
     A.rpc(url, "anvil_setCode", [REVERTER, "0x5f5ffd"])
-    {"journey": journey, "kills": kills, "stolen": stolen, "evict": evict, "evict2": evict, "nft": nft}[PART]()
+    {"journey": journey, "kills": kills, "stolen": stolen, "evict": evict, "evict2": evict, "nft": nft, "witness": witnesses, "witness2": witnesses}[PART]()
     no_secret()
 finally:
     node.terminate()
