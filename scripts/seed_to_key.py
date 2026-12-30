@@ -2,16 +2,21 @@
 """Backup seed (32 bytes) and index -> the SLH-DSA-SHA2-128s key pair, by the derivation TAPEOUT-PQ-BACKUP-v1.
 It stands alone: copy this one file anywhere; Python 3.8 or later, nothing else. The specification is docs/BACKUP-SEED-zh.md.
 Usage: python3 seed_to_key.py INDEX [--seed-file FILE] [--secret-out FILE]
-The seed is 64 hex digits; spaces do not matter. Without --seed-file it is asked for and not shown. It is never an argument:
+The seed is 64 hex digits; spaces do not matter. Without --seed-file it is asked for and not shown. FILE holds those digits, or it
+is the seed.json of owner.py: then its passphrase is asked for (10 minutes or more where Python has neither hashlib.scrypt nor pycryptodome). It is never an argument:
 those stay in the shell's history. Prints the index and the PUBLIC key. --secret-out writes the secret key (PKCS#8 PEM, which
 OpenSSL >= 3.5 reads) to a new file that only you can read. Use an offline machine you trust. Not constant-time."""
 import argparse
 import base64
 import getpass
 import hashlib
+import hmac
+import json
 import os
 import re
+import struct
 import sys
+import unicodedata
 import warnings
 
 LABEL = b"TAPEOUT-PQ-BACKUP-v1/SLH-DSA-SHA2-128s/FIPS205-pure/empty-context/full-trees"
@@ -83,10 +88,121 @@ def derive(seed, index):
     return sk_seed + sk_prf + pk, pk
 
 
+# ---- seed.json: AES-256-GCM under a scrypt-stretched passphrase, by hand, because the packages may be gone too
+
+def scrypt_slow(word, salt, n=1 << 17):
+    """RFC 7914 with N=2^17, r=8, p=1. In plain Python: minutes, and about 300 MB."""
+    def salsa8(b):
+        x = list(b)
+
+        def quarter(a, b, c, d):
+            for to, u, v, k in ((b, a, d, 7), (c, b, a, 9), (d, c, b, 13), (a, d, c, 18)):
+                t = x[u] + x[v] & 0xffffffff
+                x[to] ^= (t << k | t >> 32 - k) & 0xffffffff
+        for _ in range(4):
+            for q in ((0, 4, 8, 12), (5, 9, 13, 1), (10, 14, 2, 6), (15, 3, 7, 11), (0, 1, 2, 3), (5, 6, 7, 4), (10, 11, 8, 9), (15, 12, 13, 14)):
+                quarter(*q)
+        return [u + v & 0xffffffff for u, v in zip(x, b)]
+
+    def mix(big):
+        x, even, odd = big[-16:], [], []
+        for i in range(0, 256, 16):
+            x = salsa8([u ^ v for u, v in zip(x, big[i:i + 16])])
+            (odd if i & 16 else even).extend(x)
+        return even + odd
+    x, seen = list(struct.unpack("<256I", hashlib.pbkdf2_hmac("sha256", word, salt, 1, 1024))), []
+    for _ in range(n):
+        seen.append(struct.pack("<256I", *x))
+        x = mix(x)
+    for _ in range(n):
+        x = mix([u ^ v for u, v in zip(x, struct.unpack("<256I", seen[x[-16] % n]))])
+    return hashlib.pbkdf2_hmac("sha256", word, struct.pack("<256I", *x), 1, 32)
+
+
+def scrypt(word, salt):
+    if hasattr(hashlib, "scrypt"):
+        return hashlib.scrypt(word, salt=salt, n=1 << 17, r=8, p=1, dklen=32, maxmem=1 << 28)
+    try:
+        from Crypto.Protocol.KDF import scrypt as fast
+    except ImportError:
+        print("no fast scrypt in this Python: this takes 10 minutes or more, let it run", file=sys.stderr)
+        return scrypt_slow(word, salt)
+    return fast(word, salt, 32, N=1 << 17, r=8, p=1)
+
+
+def aes256(key, block):
+    """One block, FIPS 197."""
+    def twice(a):
+        return (a << 1 ^ (0x11b if a & 128 else 0)) & 255
+    box, p, q = [0x63] * 256, 1, 1
+    while True:
+        p ^= twice(p)
+        for n in (1, 2, 4):
+            q ^= q << n & 255
+        q ^= 9 if q & 128 else 0
+        box[p] = q ^ (q << 1 | q >> 7) & 255 ^ (q << 2 | q >> 6) & 255 ^ (q << 3 | q >> 5) & 255 ^ (q << 4 | q >> 4) & 255 ^ 0x63
+        if p == 1:
+            break
+    w, rc = [list(key[i:i + 4]) for i in range(0, 32, 4)], 1
+    for i in range(8, 60):
+        t = w[-1]
+        if i % 8 == 0:
+            t = [box[b] for b in t[1:] + t[:1]]
+            t[0] ^= rc
+            rc = twice(rc)
+        elif i % 8 == 4:
+            t = [box[b] for b in t]
+        w.append([a ^ b for a, b in zip(w[-8], t)])
+    rounds = [sum(w[i:i + 4], []) for i in range(0, 60, 4)]
+    s = [a ^ b for a, b in zip(block, rounds[0])]
+    for r in range(1, 15):
+        s = [box[s[(i + 4 * (i % 4)) % 16]] for i in range(16)]
+        if r < 14:
+            s = [twice(c[i]) ^ twice(c[(i + 1) % 4]) ^ c[(i + 1) % 4] ^ c[(i + 2) % 4] ^ c[(i + 3) % 4]
+                 for c in (s[j:j + 4] for j in range(0, 16, 4)) for i in range(4)]
+        s = [a ^ b for a, b in zip(s, rounds[r])]
+    return bytes(s)
+
+
+def gcm_open(key, nonce, about, sealed):
+    """AES-256-GCM (SP 800-38D): the text, or ValueError."""
+    text, tag = sealed[:-16], sealed[-16:]
+    h, y = int.from_bytes(aes256(key, bytes(16)), "big"), 0
+    pad = lambda b: b + bytes(-len(b) % 16)  # noqa: E731
+    d = pad(about) + pad(text) + (8 * len(about)).to_bytes(8, "big") + (8 * len(text)).to_bytes(8, "big")
+    for i in range(0, len(d), 16):
+        x, y, v = y ^ int.from_bytes(d[i:i + 16], "big"), 0, h
+        for bit in range(127, -1, -1):
+            y ^= v if x >> bit & 1 else 0
+            v = v >> 1 ^ (0xe1 << 120 if v & 1 else 0)
+    stream = b"".join(aes256(key, nonce + n.to_bytes(4, "big")) for n in range(1, 2 + -(-len(text) // 16)))
+    if len(sealed) < 16 or not hmac.compare_digest(bytes(a ^ b for a, b in zip(y.to_bytes(16, "big"), stream)), tag):
+        raise ValueError("wrong passphrase, or the file is damaged")
+    return bytes(a ^ b for a, b in zip(text, stream[16:]))
+
+
+def open_sealed(d, word):
+    """The seed in a seed.json, as docs/BACKUP-SEED-zh.md, section 3a, describes it."""
+    d = dict(d)
+    if d.get("format") != "TAPEOUT-PQ-KEYFILE-v1" or d.get("kind") != "backup":
+        raise ValueError("this is not a backup seed file of the format TAPEOUT-PQ-KEYFILE-v1")
+    try:
+        sealed, salt, nonce = (bytes.fromhex(x) for x in (d.pop("secret"), d["salt"], d["nonce"]))
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("the file is damaged") from None
+    if (len(sealed), len(salt), len(nonce)) != (48, 32, 12):
+        raise ValueError("the file is damaged")
+    key = scrypt(unicodedata.normalize("NFKC", word).encode(), salt)
+    return gcm_open(key, nonce, json.dumps(d, sort_keys=True, separators=(",", ":")).encode(), sealed)
+
+
 def read_seed(path):
     if path:
         with open(path) as f:
             text = f.read()
+        if text.lstrip().startswith("{"):
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            return open_sealed(json.loads(text), getpass.getpass("passphrase of the seed file (not shown): "))
     else:
         warnings.simplefilter("error", getpass.GetPassWarning)       # no terminal: stop, do not show the seed
         text = getpass.getpass("backup seed, 64 hex digits (not shown): ")

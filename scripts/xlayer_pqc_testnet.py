@@ -24,7 +24,8 @@ Checks:
   5. ML-DSA-65 (0x786C…0100) through src/XLayerMlDsa65Wrapper.sol: precompile, wrapper, direct execute, 4337;
   6. key lifecycle: WOTS+C primary rotated to ML-DSA-65, then recovered by the WOTS+C backup onto a second
      ML-DSA-65 key with an SLH-DSA backup; finalize refused at readyAt - 1, accepted at readyAt (block time override);
-     the same rotate refused on X Layer MAINNET (no precompile there yet). See lifecycle() for how the steps chain;
+     the same rotate refused on X Layer MAINNET (written before mainnet activated the precompiles on
+     2026-12-23; since then that refusal no longer holds). See lifecycle() for how the steps chain;
   7. a combined key, WOTS+C AND ML-DSA-65 (src/WotsMlDsa65Verifier.sol): verifier, direct execute, 4337, rotate onto it;
      each half alone refused. Signed through pq/hybrid.py HybridSigner; the rotated-in key's first execute, and after a
      lost state HybridSigner.recover()'s reserved leaf rotating to a fresh combined key (chained as in part 6); a

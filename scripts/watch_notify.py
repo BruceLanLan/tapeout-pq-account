@@ -38,6 +38,7 @@ import os
 import plistlib
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -98,7 +99,7 @@ SAY = [                                                  # what the owner reads 
     (r"ALERT", "警报"),
     (r"ALERT: this is not the recovery you announced: (.*)", "这不是你预告的那次恢复。不要当成自己的处理"),
     (r"ALERT: this may not be the recovery you announced.*", "这可能不是你预告的那次恢复：监控的记忆坏了。请自己核对新钥匙和时间"),
-    (r"ALERT: leaf counter jumped by (\d+), .*", "日常钥匙一次用掉了 {1} 个序号，超过你设的上限。不是你付的款，就当日常钥匙被偷：先在签名电脑上运行 owner.py evacuate 搬走资产，再用备份钥匙发起恢复"),
+    (r"ALERT: leaf counter jumped by (\d+), .*", "日常钥匙一次用掉了 {1} 个序号，超过你设的上限。不是你付的款，就当日常钥匙被偷：马上在签名电脑上运行 owner.py status。它说链上用过的叶子比这里多，就用 rotate --stolen 换钥匙，再 evacuate；没有这样说，就直接 evacuate。不要先 recover"),
     (r"ALERT: RECOVERY PENDING.*", "有人发起了恢复，但这一行内容不正常。去看这台电脑上的本地日志"),
     (r"CANNOT TELL for (\d+) hours.*", "已经 {1} 小时查不清账户状态。没有消息不等于安全，请自己去看"),
     (r"CANNOT TELL from every node for (\d+) hours.*", "已经 {1} 小时有节点答不上来，请自己去看"),
@@ -138,9 +139,13 @@ def chinese(msg: str) -> str:
         if m:
             root = f"0x{int(m[2], 16):064x}"                # as owner.py and the key files show it: the watcher drops leading zeros
             when = f"约 {m[1]} 小时后生效" if m[1] else "现在谁都可以让它生效"
-            do = ("已经不能否决，马上把资产搬走" if "no longer be vetoed" in x else
-                  f"马上用日常钥匙否决（在有签名器的那台电脑上；下面是本机的路径）：\ncd {home(os.path.dirname(HERE))} && python3 scripts/owner.py veto --pending {root}\n"
-                  "再用 python3 scripts/owner.py landed 确认它真的生效，然后把资产搬走")
+            do = (f"已经不能否决，马上到有签名器的那台电脑上把资产搬走（下面是本机的路径）：\ncd {home(os.path.dirname(HERE))} && python3 scripts/owner.py evacuate --to 安全地址" if "no longer be vetoed" in x else
+                  f"到有签名器的那台电脑上（下面是本机的路径；账户文件夹要是不在默认位置，每条都要加 --account 文件夹）：\ncd {home(os.path.dirname(HERE))}\n"
+                  "1. 先看还剩多久：python3 scripts/owner.py status\n"
+                  "2. 能搬走就先搬：python3 scripts/owner.py evacuate --to 安全地址\n"
+                  f"3. 暂时搬不走，再否决（一共只有两次）：python3 scripts/owner.py veto --pending {root}\n"
+                  "4. 一定要留住这个地址：不要先否决，用 evict，见 docs/OWNER-GUIDE-zh.md 第 2 节\n"
+                  "每一步发出后都用 python3 scripts/owner.py landed 交易哈希 确认真的生效")
             out.append(f"有人用备份钥匙发起了恢复，{when}。新的日常钥匙：{root}；新的备份钥匙："
                        f"{'没有' if m[3] in ('none', '0x0') else '见本机日志'}。\n如果不是你发起的：{do}")
             continue
@@ -325,7 +330,8 @@ def deliver(msg: str, name: str, program: "str | None") -> bool:
 
 def absolute(argv: list, flag: str, paths: list, script: str) -> list:
     """This command for a scheduler: without `flag`, and with full paths, since it starts in another folder."""
-    return [sys.executable, os.path.abspath(script)] + [os.path.abspath(a) if a in paths else a for a in argv if a != flag]
+    full = lambda i, a: os.path.abspath((argv[i - 1] in ("--notify", "--heartbeat") and shutil.which(a)) or a) if a in paths else a  # noqa: E731
+    return [sys.executable, os.path.abspath(script)] + [full(i, a) for i, a in enumerate(argv) if a != flag]      # a bare NAME: where it was found
 
 
 def schedule(kind: str, cmd: list, name: str, log: str) -> str:
@@ -359,8 +365,30 @@ Persistent=true
 WantedBy=timers.target
 
 # then: systemctl --user daemon-reload && systemctl --user enable --now {label}.timer
-# and:  loginctl enable-linger      (or it stops when you log out)
+#       loginctl enable-linger          (so that it also runs while nobody is logged in)
+
 """
+
+
+def stray(argv: list, pairs: tuple, alone: tuple) -> bool:
+    """A word that belongs to nothing, or two modes at once: scheduled, such a command prints or tests and never looks."""
+    i, modes = 0, 0
+    while i < len(argv):
+        if argv[i] in pairs:
+            i += 2
+        elif argv[i] == "--expect":                      # its values are checked in main()
+            i += 1
+            while i < len(argv) and not argv[i].startswith("--"):
+                i += 1
+        elif argv[i] in alone:
+            modes, i = modes + (argv[i] in MODES), i + 1
+        else:
+            return True
+    return modes > 1
+
+
+MODES = ("--test", "--plist", "--cron", "--systemd")
+WRONG = "CANNOT TELL: the watch command is wrong and looks at nothing"
 
 
 def main(argv: list) -> int:
@@ -368,8 +396,11 @@ def main(argv: list) -> int:
     path, name, program, beat = val("--state"), val("--name"), val("--notify"), val("--heartbeat")
     if (not argv or not re.fullmatch(r"0x[0-9a-fA-F]{40}", argv[0]) or len(path) != 1 or len(name) != 1
             or len(val("--max-leaves")) > 1 or not all(re.fullmatch(r"\d{1,9}", x) for x in val("--max-leaves"))
-            or argv.count("--max-leaves") != len(val("--max-leaves")) or len(val("--rpc")) < 2 or len(program) > 1 or len(beat) > 1 or "--accept" in argv):
+            or argv.count("--max-leaves") != len(val("--max-leaves")) or len(val("--rpc")) < 2 or len(program) > 1 or len(beat) > 1
+            or stray(argv[1:], ("--rpc", "--state", "--name", "--notify", "--heartbeat", "--max-leaves"), MODES)):
         print(__doc__)
+        if not any(k in argv for k in MODES) and (len(program) == 1 or path and sys.platform == "darwin" and not sys.stdin.isatty()):       # scheduled: nobody reads what is printed
+            deliver(WRONG, name[0] if len(name) == 1 else "watch", program[0] if len(program) == 1 else None)
         return 2
     want = None
     if "--expect" in argv:
@@ -377,15 +408,28 @@ def main(argv: list) -> int:
         good = all(re.fullmatch(r"0x[0-9a-fA-F]{1,64}|[0-9a-fA-F]{64}", x) for x in want)
         if argv.count("--expect") > 1 or not 1 <= len(want) <= 2 or not good or int(want[0], 16) == 0:
             print("--expect ROOT [BACKUPROOT]: once, as hex, from your own devices")
+            if not any(k in argv for k in MODES) and (program or sys.platform == "darwin" and not sys.stdin.isatty()):
+                deliver(WRONG, name[0], program[0] if program else None)
             return 2
         want = [hex(int(x, 16)) for x in want]
     addr, program = argv[0], program[0] if program else None
+    for x in [program, *beat]:
+        if x and any(k in argv for k in MODES) and not shutil.which(x):
+            print(f"no such program / 没有这个通知程序，或者它不能运行：{x} 。在当前文件夹里的，要写成 ./名字", file=sys.stderr)
+            return 2
     if "--plist" in argv:
         cmd = absolute(argv, "--plist", [path[0], *[x for x in [program, *beat] if x]], __file__)
-        sys.stdout.write(plistlib.dumps({"Label": "local.account-watch." + re.sub(r"\W+", "-", name[0]),
+        label = f"local.account-watch.{zlib.crc32((addr.lower() + name[0]).encode()):08x}"    # two accounts, or two names, never share one
+        sys.stdout.write(plistlib.dumps({"Label": label,
                                          "ProgramArguments": cmd, "RunAtLoad": True, # not StartInterval: its firings are lost while the Mac sleeps, this one runs once on wake
                                          "StartCalendarInterval": {"Minute": 17},
-                                         "StandardOutPath": os.path.abspath(path[0]) + ".log"}).decode())
+                                         "StandardOutPath": os.path.abspath(path[0]) + ".log",
+                                         "StandardErrorPath": os.path.abspath(path[0]) + ".log"}).decode())
+        f = f"~/Library/LaunchAgents/{label}.plist"
+        print(f"把上面的内容存成 {f} ，然后运行：\n  launchctl bootstrap gui/$(id -u) {f}\n装好会马上看一次，第一次安装，几分钟内应当收到“监控正常”；以前装过的，看日志里有没有新的一行。都没有，就是没装好："
+              f"看 {home(os.path.abspath(path[0]) + '.log')} 。\n以后每小时看一次。这台 Mac 要登录着、不睡眠；以后不要移动仓库文件夹。"
+             
+              f"要停掉：launchctl bootout gui/$(id -u) {f}\n以前装过旧的（文件名是 local.account-watch.名字），先停掉它，不然两个一起跑：launchctl bootout gui/$(id -u)/local.account-watch.名字", file=sys.stderr)
         return 0
     for kind in ("--cron", "--systemd"):
         if kind in argv:

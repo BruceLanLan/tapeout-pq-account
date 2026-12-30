@@ -75,7 +75,7 @@ def load(path: str) -> dict:
         with open(os.path.expanduser(path)) as f:
             return pair_of(json.load(f), path)
     except OSError as e:
-        raise Bad(f"读不到 {path}（{e.strerror}）", "核对文件的位置") from None
+        raise Bad(f"读不到 {path}（{e.strerror}）", "核对文件的位置，或者用另一个 U 盘上的那份。都没有，就到那台见证机器上重新取：python3 scripts/witness.py pair 它的文件夹 --out 名字.pair.json") from None
     except ValueError:
         raise Bad(f"{path} 不是见证机器的配对文件", "在那台机器上运行 witness.py pair 文件夹，重新存一份") from None
 
@@ -116,7 +116,10 @@ def new_set(folder: str, pairs: list) -> None:
 
 def pairs_in(folder: str) -> list:
     with open(os.path.join(folder, "set.json")) as f:
-        pairs = [pair_of(p, folder) for p in json.load(f)]
+        d = json.load(f)
+    if type(d) is not list:
+        raise ValueError(f"{folder}/set.json is not a list")
+    pairs = [pair_of(p, folder) for p in d]
     check_five(pairs)
     return pairs
 

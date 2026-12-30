@@ -71,6 +71,7 @@ RESTORED = "从备份恢复的、或拷贝来的签名文件夹，绝不能拿�
 SLOW = 4                                                  # seconds until the owner is told which server is awaited
 SIGNED = []                                               # leaves that signed in this run: every refusal must say so
 WHERE = [""]                                             # the folder with the signed data
+SEEN = [None]                                             # the account as last seen, for the explanation of an error
 WHICH = ["", ""]                                          # " --account PATH" unless it is the default place, " --rpc URL …" if given
 CD = f"先到工具的文件夹：cd {shlex.quote(ROOT)}"
 
@@ -79,6 +80,10 @@ class Stop(Exception):
     def __init__(self, code: int, why: str, then: str = ""):
         super().__init__(why)
         self.code, self.why, self.then = code, why, then
+
+
+class SetLost(Stop):
+    """The files of a key's five witnesses, or of the new key itself, are gone or damaged: that key signs nothing any more."""
 
 
 def clean(text, most: int = 600) -> str:
@@ -176,7 +181,10 @@ class Ctx:
         if self.d:
             facts(self.d, self.path)
             if more := [f"{x['address']}（{f}）" for f, x in others(self) if x.get("address")]:
-                say(f"！这台电脑上不止一个账户。这条命令用的是 {self.d['address']}。别的：" + "，".join(more) + "。要用别的，加 --account 它的文件夹")
+                if all(x.get("address") == self.d["address"] for _, x in others(self) if x.get("address")):
+                    say(f"！这个账户在这台电脑上有不止一个文件夹。这条命令用的是 {self.dir}，别的：" + "，".join(f for f, x in others(self) if x.get("address")) + "。做过恢复的，只用恢复以后的那个（加 --account 它的文件夹）")
+                else:
+                    say(f"！这台电脑上不止一个账户。这条命令用的是 {self.d['address']}。别的：" + "，".join(more) + "。要用别的，加 --account 它的文件夹")
         elif need:
             self.used()
             raise Stop(1, f"没有 {self.path}", "用 --account 指出账户文件夹；新账户先 init，部署后 accept。电脑和 account.json 都没了：照恢复卡上的整条 recover --address 命令" if not self.setup else
@@ -335,7 +343,7 @@ def see(c: Ctx):
     got = O._look(c.urls, c.d["address"], ask)
     if got[0]["chainId"] != c.d["chainId"] or got[0]["codeHash"] != O._code(c.d["codeHash"]):
         raise Stop(1, "链不对，或者账户的代码不是验收过的那份", "核对 --account 和 RPC 地址")
-    c.s = got[0]
+    c.s, SEEN[0] = got[0], c
     return got
 
 
@@ -364,7 +372,7 @@ def our_backup(c: Ctx, j: dict) -> int:
     return 0 if j.get("newBackup") is None else backup_root(c, bytes.fromhex(j["newBackupPk"]))
 
 
-NEW_SEED = f"用新的备份种子开一个新账户（{ME} backup new，再 init --account 另一个文件夹），验收以后把资产全部搬过去：{ME} evacuate --to 新账户地址"
+NEW_SEED = f"用新的备份种子开一个新账户（{ME} backup new --backup-file 新文件，再 init --account 另一个文件夹），验收以后把资产全部搬过去：{ME} evacuate --to 新账户地址"
 
 
 def leak(c: Ctx) -> None:
@@ -404,7 +412,45 @@ def pending_is(c: Ctx, s: dict, new=None) -> str:
 
 def new_signer_of(c: Ctx, j: dict, s: dict):
     """The signer of the key that the recovery in the journal installs."""
-    return signer(c, everyday_key(c, j["keyFile"], tree_of(c, j["signer"]), "new-again", "新日常钥匙的口令"), j["signer"], s)
+    if not os.path.isfile(j["keyFile"]):
+        raise SetLost(1, f"新日常钥匙的文件 {j['keyFile']} 找不到", "有另一份拷贝，就先放回原处再运行。真的没有了：")
+    try:
+        key = everyday_key(c, j["keyFile"], tree_of(c, j["signer"]), "new-again", "新日常钥匙的口令")
+    except Stop as e:
+        if "文件打不开" not in e.why:
+            raise
+        if O.b32(s["root"]).hex() == j["root"]:
+            then = replaced(c, j, s, SetLost(1, "", "")).then if "newBackup" in j else f"用备份钥匙：{ME} recover，{NEW_SET}"
+        elif s["pendingRoot"] and not s["pendingBackupRoot"]:
+            then = "这次恢复没有备份钥匙，它一生效，账户就只剩这把打不开的新钥匙，永远锁死，谁都可以让它生效。不要等。" + doomed(c).then
+        elif s["pendingRoot"]:
+            then = f"等到期满，{ME} finalize --lost-folder --backup-file {shlex.quote(j['newBackupFile']) if j.get('newBackupFile') else '种子文件'}"
+        else:
+            then = f"{ME} recover 加 --new-key，从头来"
+        raise Stop(e.code, e.why, "用另一份拷贝换掉这个文件再试。口令真的想不起来：" + then) from None
+    return signer(c, key, j["signer"], s)
+
+
+def replaced(c: Ctx, j: dict, s: dict, e: Stop) -> Stop:
+    """The new key of this journal can never be used: its witness files or its own file are gone. How to go on without it."""
+    first = "不要用旧的拷贝补上。" if "缺了文件" in e.why else e.then
+    if j.get("root") != O.b32(s["root"]).hex():
+        return Stop(1, e.why, f"{first}这把新钥匙还没上链，不要它了：同一条命令加 --new-key，{NEW_SET}")
+    if not s["backupRoot"]:
+        return Stop(1, e.why, f"{first}这把新钥匙已经上链，但用不了，账户也没有备份钥匙：这个工具没有办法了")
+    if s["backupRoot"] != our_backup(c, j):
+        return Stop(1, e.why, f"{first}这把新钥匙已经上链，但用不了；链上的备份钥匙又是小偷的：这个工具没有办法了。马上告诉别人不要再往这个地址付款；别的账户用同一个备份种子的，现在就搬走资产")
+    return Stop(1, e.why, f"{first}这把新钥匙已经上链，但用不了，要在新文件夹里再恢复一次：{ME} recover --from {shlex.quote(c.path)} --account 新文件夹 "
+                f"--backup-file {shlex.quote(j['newBackupFile']) if j.get('newBackupFile') else '种子文件'} --new-backup {max(j['newBackup'], c.d['backupIndex']) + 1}，{NEW_SET}")
+
+
+def doomed(c: Ctx, j: "dict | None" = None, e: "Stop | None" = None) -> Stop:
+    """A recovery without a backup key, whose new everyday key is gone: from the moment it takes effect nobody can move anything."""
+    move = f"{ME} evacuate --to 安全地址"
+    first = "" if e is None or os.path.isfile(j["keyFile"]) else e.then
+    return Stop(1, (e.why + "。" if e else "") + "等待中的恢复没有新的备份钥匙。它一生效，账户就只剩那把拿不到、用不了的新日常钥匙，里面的东西永远拿不出来。谁都可以让它生效，所以要快",
+                first + (f"马上用现在的日常钥匙搬走资产：{move}" if c.d.get("signer") and os.path.isfile(c.d.get("keyFile") or "") else
+                f"到还有现在这把日常钥匙的文件夹去，马上搬走资产：{move}。哪里都没有这把钥匙了：这个工具没有办法"))
 
 
 ALIEN = {"SPLICED": "它的新日常钥匙抄的是你的，新备份钥匙却是别人的：这是盗窃，不是你的恢复。备份钥匙已经在小偷手里",
@@ -415,11 +461,48 @@ def theft(c: Ctx, s: dict, kind: str = None) -> Stop:
     """What to do about a recovery that is not the owner's."""
     kind = kind or pending_is(c, s)
     ours = kind in ALIEN
-    return Stop(1, f"等待中的恢复（新根 {h64(s['pendingRoot'])}）不是这个文件夹发起的，账户不接受第二个" + (f"。{ALIEN[kind]}" if ours else ""),
+    return Stop(1, f"等待中的恢复（新根 {h64(s['pendingRoot'])}）不是这个文件夹发起的，{when(s['readyAt'])} 起可以生效，账户不接受第二个" + (f"。{ALIEN[kind]}" if ours else ""),
                 "不是你发起的话，只有日常钥匙能挡：" + (f"已经不能否决，在 {when(s['readyAt'])} 前搬走资产：{ME} evacuate --to 安全地址" if s["escalated"] else
                 f"{ME} veto --pending {h64(s['pendingRoot'])}，再用新的备份种子开新账户，把资产搬过去" + ("" if s["vetoes"] or s["backupNonce"] >= 1 << 64 else f"；想留住这个账户，就不要单独否决，用 {ME} evict --new-seed 新种子文件，一次否决他并发起你自己的恢复"))
                 + "；日常钥匙没有了，或者忘了口令用不了，这个工具就"
-                + (f"只能等 {when(s['readyAt'])} 它生效：运行 {ME} finalize，日常钥匙会是你的，绑定以后马上把资产搬走" if ours else "帮不上了"))
+                + (f"只能等 {when(s['readyAt'])} 它生效：运行 {ME} finalize，它会说你那把新日常钥匙还能不能用；能用，绑定以后马上把资产搬走" if ours else "帮不上了")
+                + ("" if ours else f"。\n是你自己发起的，就不要否决，到发起它的那个文件夹去做。那个文件夹没了，就等到 {when(s['readyAt'])}，运行 {ME} finalize --lost-folder --backup-file 种子文件"))
+
+
+def act(s: dict) -> str:
+    """What the everyday key can do against a recovery that is not the owner's."""
+    return f"{ME} evacuate --to 安全地址" + ("（已经不能否决）" if s["escalated"] else f"，或者 {ME} veto --pending {h64(s['pendingRoot'])}"
+                                         + ("" if s["vetoes"] or s["backupNonce"] >= 1 << 64 else f"。想留住这个账户，就不要单独否决，用 {ME} evict --new-seed 新种子文件"))
+
+
+TICKS = "见证机器坏了，它照样计时"
+FOUR = "让至少 4 台见证机器恢复：开机、联网、见证程序在运行。机器坏了而硬盘是好的，就把原来的硬盘（不能是备份）接到别的机器上，用原来的地址运行"
+
+
+def stuck(c: "Ctx | None", first: str = FOUR) -> str:
+    """The everyday key cannot sign for want of witnesses while a recovery that is not the owner's runs: how long is left, and what
+    still helps. '' if no such recovery is pending. The account takes no second recovery, so the backup key is no way out here."""
+    s = c and getattr(c, "s", None)
+    if not s or O.b32(s["root"]).hex() != c.d["root"] or (kind := pending_is(c, s)) in ("none", "mine"):
+        return ""
+    left, sg, out = s["readyAt"] - now(), c.d.get("signer") or "", []
+    out.append(f"有一个恢复在等待，不是这个文件夹发起的。{TICKS}。" + (f"还剩 {span(left)}，期限是 {when(s['readyAt'])}" if left > 0 else "等待期已经过了，谁都可以让它生效；它还没有生效，现在还来得及"))
+    for leaf, op in history(sg).items():                  # only what was handed out before: its file is in out/
+        f = c.at("out", f"epoch{s['epoch']}-leaf{leaf}.data")
+        if op and op.epoch == s["epoch"] and leaf >= s["nonce"] and op.max_nonce >= s["nonce"] and op.valid_until > now() and os.path.exists(f) \
+                and not any(d[:4] == O.CANCEL and (s["escalated"] or d != O._cancel(s)) for _, _, d in calls_of(op)):
+            gas = (read_json(f"{sg}.signed.{leaf}") or {}).get("gas", "上次打印的数")
+            out.append(f"叶子 {leaf} 以前签好了（{tell(c, op)}），{when(op.valid_until)} 前有效，不用见证机器。是否决或者搬资产，现在就发：\n{cast_line(c, c.d['address'], f, gas)}")
+    out.append(("期限以前，" if left > 0 else "现在就") + f"{first}。一恢复就马上：{act(s)}")
+    out.append("备份钥匙现在帮不上：账户一次只接受一个恢复，recover 会被拒绝，加 --no-witness 也一样")
+    at = set_of((read_json(c.at("recover.json")) or {}).get("signer") or "") if kind in ALIEN else ""
+    if kind in ALIEN and (not at or at != set_of(sg)):
+        out.append(f"见证机器真的回不来：你那次恢复的新钥匙不用见证机器，或者它那五台里至少 4 台正常，才可以等到期限运行 {ME} finalize，日常钥匙会是你的，照它说的绑定，马上搬走资产。否则到了期限，账户就归发起恢复的人")
+    else:
+        out.append("到期限还是不够 4 台，账户就归发起恢复的人，没有别的办法：告诉别人不要再往这里付款；别的账户用同一个备份种子的，现在就搬走资产")
+    if kind == "other":
+        out.append(f"是你自己在别的文件夹发起的，就不要否决：到那个文件夹，等期满运行 {ME} finalize")
+    return "\n".join(f"  （{i}）{x}" for i, x in enumerate(out, 1)).lstrip()
 
 
 def guard(c: Ctx, reserve: bool = False) -> None:
@@ -445,7 +528,7 @@ def open_key(path: str, word: str, tree: str):
 
 
 LOST_EVERYDAY = f"用另一份拷贝换掉这个文件再试。口令真的想不起来，就用备份钥匙：{ME} recover"
-LOST_BACKUP = (f"用另一份种子文件再试。口令真的想不起来：趁日常钥匙还能用，{ME} backup new 做一个新种子，用它开一个新账户，再用 evacuate 把资产搬过去")
+LOST_BACKUP = (f"用另一份种子文件再试。口令真的想不起来：趁日常钥匙还能用，{ME} backup new --backup-file 新文件 做一个新种子，用它开一个新账户，再用 evacuate 把资产搬过去")
 
 
 def unlock(c: Ctx, label: str, prompt: str, path: str, use, then: str):
@@ -509,7 +592,7 @@ def mark_of(d: dict, state: str):
     except (W.Bad, OSError, RH.PinError, ValueError) as e:
         if "same server" in str(e):                       # a name server that gives every name one address
             raise Stop(3, "几台见证机器的名字现在指向同一个地址，多半是 VPN 或域名解析出了问题", "修好网络，再运行同一条命令") from None
-        raise Stop(1, f"见证机器的文件夹 {where} 缺了文件，或者坏了（{clean(e, 200)}）。这把日常钥匙离开它不能签名",
+        raise SetLost(1, f"见证机器的文件夹 {where} 缺了文件，或者坏了（{clean(e, 200)}）。这把日常钥匙离开它不能签名",
                    f"不要用旧的拷贝补上。用备份钥匙：{ME} recover，{NEW_SET}") from None
 
 
@@ -533,7 +616,7 @@ def choose_set(c: Ctx, d: dict) -> str:
         except (W.Bad, OSError, ValueError, RH.RemoteHighWaterError):
             raise Stop(1, "以前的日常钥匙有见证机器，但这里没有它们的文件，或者文件坏了，新钥匙不能沿用", f"同一条命令{NEW_SET}") from None
         if up < W.W:
-            raise Stop(3, f"原来的五台见证机器现在只有 {up} 台正常，新钥匙不能沿用", f"等它们恢复，再运行同一条命令。等不及：同一条命令{NEW_SET}")
+            raise Stop(3, f"原来的五台见证机器现在只有 {up} 台正常，新钥匙不能沿用", stuck(c) or f"等它们恢复，再运行同一条命令。等不及：同一条命令{NEW_SET}")
         return where
     pairs = [W.load(p) for p in named]
     W.check_five(pairs)
@@ -575,15 +658,23 @@ def witnesses(c: Ctx, then: list) -> int:
             then.append("修好网络")
             return 1
         say("！！见证机器的文件夹或记录缺了，或者坏了：日常钥匙不能签名。" + (f"{e.why}。{e.then}。" if isinstance(e, Stop) else ""))
-        then.append(f"用备份钥匙：{ME} recover，{NEW_SET}")
+        if pending_is(c, c.s) != "mine":                  # the owner's own recovery is under way already
+            what = stuck(c, "把见证机器的文件夹原件找回来，不能是旧的拷贝") or (f"用备份钥匙：{ME} recover，{NEW_SET}" if not c.s["pendingRoot"] else "")
+            then[:0] = [what] if what else []
         return 1
     bad = [f"{name}（{why}）" for name, why in got if why]
     if not bad:
         say("见证机器：5 台都正常。")
         return 0
     say(f"！！见证机器：{5 - len(bad)} 台正常。不正常的：" + "，".join(bad) + "。" + ("还能签名，但再坏一台就不能了。" if len(bad) == 1 else "少于 4 台，现在不能付款、不能否决、不能搬资产。"))
-    then.append(f"修好它。修不好就换一台：{ME} rotate，用五个 --witness 写上四台原来的和一台新的" if len(bad) == 1 else
-                f"让至少 4 台恢复。做不到就用备份钥匙：{ME} recover，{NEW_SET}")
+    s = c.s
+    if len(bad) > 1 and ((race := stuck(c)) or O.b32(s["root"]).hex() != c.d["root"]):      # another key is on the chain: status says what to do
+        then[:0] = [race] if race else []
+        return 1
+    own = "等你自己的恢复期满" if pending_is(c, s) == "mine" else "趁现在没有别人的恢复在等待，马上用备份钥匙：" + (
+        f"{ME} evict --new-seed 新种子文件" if c.d.get("leaked") or s["vetoes"] and foreign_vetoes(c, s) else f"{ME} recover") + f"，{NEW_SET}"
+    then.append((f"不要修它，也不要从备份恢复它，换一台新的" if "记录不对" in bad[0] else "修好它。修不好就换一台") + f"：{ME} rotate，用五个 --witness 写上四台原来的和一台新的" if len(bad) == 1 else
+                f"让至少 4 台恢复。做不到就{own}")
     return 1
 
 
@@ -957,7 +1048,11 @@ def install(c: Ctx, what: str, s: dict) -> int:
         if lost and not moving:
             raise Stop(1, f"恢复已经生效，日常钥匙是你的，但链上的备份钥匙（{h64(s['backupRoot'])}）不是你选的那把：小偷换上了他自己的。他随时能发起恢复，拿走账户",
                        f"这个账户只能用来搬走资产。马上：{ME} finalize --lost-backup 绑定新钥匙，再 {ME} evacuate --to 安全地址。他发起恢复，新钥匙最多否决两次")
-        O.adopt(new_signer_of(c, j, s), PQ.KeyLedger(c.d["ledger"]), c.urls, c.d["chainId"], c.d["address"], c.d["codeHash"], ask, lost_backup=moving)
+        try:
+            new = new_signer_of(c, j, s)
+        except SetLost as e:
+            raise (replaced(c, j, s, e) if what == "recover" else Stop(1, e.why, ("不要用旧的拷贝补上。" if "缺了文件" in e.why else e.then) + f"用备份钥匙：{ME} recover，{NEW_SET}")) from None
+        O.adopt(new, PQ.KeyLedger(c.d["ledger"]), c.urls, c.d["chainId"], c.d["address"], c.d["codeHash"], ask, lost_backup=moving)
         new = {**{k: j[k] for k in ("root", "pubSeed", "signer", "keyFile")}, "witness": os.path.basename(set_of(j["signer"])) or None, "seen": None, "sinceBlock": j.get("block", c.d.get("sinceBlock"))}
         if what == "recover":
             new.update(recovered=j["root"], backupIndex=-1 if lost or j["newBackup"] is None else j["newBackup"], backupPk=None if lost else j["newBackupPk"])
@@ -969,7 +1064,8 @@ def install(c: Ctx, what: str, s: dict) -> int:
         if os.path.exists(c.at(f)):
             os.unlink(c.at(f))
     say(f"完成：账户现在用新的日常钥匙。旧钥匙不要再用。\n还要做：（1）把 {j['keyFile']} 和 {c.path} 拷到另一个介质；"
-        f"（2）监控的基准要重做，命令看 {ME} watch。")
+        f"（2）监控的基准要重做，命令看 {ME} watch；（3）恢复过的，重新打印恢复卡：{ME} card"
+        + ("；（4）换过见证机器的，把新的五份配对文件拷到存着旧的那份的每个 U 盘，删掉退役那台的。" if set_of(j["signer"]) else "。"))
     if lost:
         say(f"！！日常钥匙是你的，但链上的备份钥匙不是你选的那把：小偷用你原来的备份钥匙换上了他的。他随时能再发起恢复。\n"
             f"马上用新的备份种子开一个新账户，把资产全部搬过去：{ME} evacuate --to 新账户地址")
@@ -1003,6 +1099,18 @@ def cmd_init(a) -> int:
             raise Stop(1, f"{c.dir} 里已经有别的东西", "用 --account 选一个新的空文件夹")
         if a.witness:                                     # before the folder is made
             W.check_five([W.load(p) for p in a.witness])
+    else:                                                 # started before: what was typed then counts, so say so when it is not the same now
+        full = lambda p: os.path.abspath(os.path.expanduser(p))  # noqa: E731
+        now = [("--chain", a.chain, st["chainId"]), ("--rpc", a.rpc, st["rpcs"]), ("--backup-file", a.backup_file and full(a.backup_file), st["backupFile"]),
+               ("--height", a.height if a.height != 12 else None, st["H"]), ("--backup-index", a.backup_index or None, st["backupIndex"]),
+               ("--witness", a.witness and [full(p) for p in a.witness], st.get("witnesses"))]
+        bad = [f"{k}（上次是 {'没有写' if old is None else ' '.join(map(str, old)) if isinstance(old, list) else old}）" for k, new, old in now if new and new != old]
+        if bad:
+            raise Stop(2, f"{c.dir} 里已经开始建一个账户，上次写的和这次不同：" + "；".join(bad) + "。这次什么都没改",
+                       f"想用上次的：直接运行 {ME} init，后面什么都不写。想用这次的：--account 换一个新的空文件夹，从头再来")
+    usb = os.path.dirname(st["backupFile"] if st else os.path.abspath(os.path.expanduser(a.backup_file)))
+    if "backupPk" not in (st or {}) and not os.path.isdir(usb):          # before a key is made, and before setup.json keeps this path
+        raise Stop(1, f"没有文件夹 {usb}", "插上介质，或者先建好文件夹，再运行同一条命令")
     os.makedirs(c.at("keys"), mode=0o700, exist_ok=True)
     os.chmod(c.dir, 0o700)
     c.lock()
@@ -1216,6 +1324,10 @@ def cmd_status(a) -> int:
         say("！！日常钥匙按失窃处理：" + ("最后一次换钥匙已经不能上链。" if over else "最后一次换钥匙已经开始，这把钥匙不再签别的。"))
         then.append(ONLY_BACKUP if over else f"{ME} rotate --stolen，给出同一份数据；发出以后 {ME} landed 交易哈希")
     elif st and mine:
+        if not in_place(c) and not read_json(c.at("DO-NOT-SIGN.json")):
+            wrong = 1
+            say("！！这个文件夹不在原来的位置，或者里面的文件是恢复、拷贝来的：日常钥匙在这里不能照常签名。")
+            then.append(f"{ME} restored，看属于哪种情况")
         cap = (1 << d["H"]) - st["reserve"]
         say(f"日常钥匙：第 {s['epoch']} 期，普通叶子用了 {min(st['next'], cap)} / {cap} 片" + ("。只剩保留叶子" + ("" if read_json(c.at("DO-NOT-SIGN.json")) else "，尽快 rotate") if st["next"] >= cap or st["mode"] == "recovery" else ""))
         if st["next"] < s["nonce"] and st["mode"] == "normal":
@@ -1232,6 +1344,8 @@ def cmd_status(a) -> int:
         say("！！链上的日常钥匙不是这个文件夹记录的那把。只有两种可能：\n  （1）你自己在别的文件夹或别的电脑上换过钥匙、做过恢复：用那一个，这个文件夹不要再用。\n"
             "  （2）不是你做的：账户已经被别人接管。")
         then.append("是你自己做的：到那个文件夹去运行，这里不用管")
+        if s["backupRoot"]:
+            then.append(f"是你自己恢复的，而那个文件夹没了：在这里再恢复一次，{ME} recover --backup-file 种子文件 --new-backup 比那次再大一的序号")
         then.append(f"不是你做的：备份钥匙还是你的，马上 {ME} recover" if same else "不是你做的：备份钥匙也换了，这个工具拿不回来。马上通知别人不要再往这个地址付款；你的其他账户要是用同一个种子，也赶快搬走")
     elif not mine:
         say("链上已经是新的日常钥匙。")
@@ -1278,25 +1392,28 @@ def cmd_status(a) -> int:
         if (gone or behind) and mine:
             then.append(f"你自己的恢复等期满：{ME} finalize" if own else "等待中的恢复不是你的话，换好日常钥匙以后，马上用新钥匙否决它，不能否决就搬走资产")
         elif own:
-            then.insert(0, f"{ME} finalize")
+            then.insert(0, f"{ME} finalize" if left <= 0 else f"{when(s['readyAt'])} 以后运行：{ME} finalize")
         elif not mine or not d.get("signer"):
             then.insert(0, theft(c, s).then)
-        else:
-            then.insert(0, ("" if kind in ALIEN else "不是你就") + f"马上：{ME} evacuate --to 安全地址" + ("（已经不能否决）" if s["escalated"] else
-                        f"，或者 {ME} veto --pending {h64(s['pendingRoot'])}"
-                        + ("" if s["vetoes"] or s["backupNonce"] >= 1 << 64 else f"。想留住这个账户，就不要单独否决，用 {ME} evict --new-seed 新种子文件")))
+        elif not any(TICKS in x for x in then):           # with too few witnesses each of these would be refused: witnesses() has said it
+            then.insert(0, ("" if kind in ALIEN else "不是你就") + f"马上：{act(s)}")
     for what in ("rotate", "recover"):
         j = read_json(c.at(what + ".json"))
         if j and (what == "rotate" or not s["pendingRoot"]) and not (what == "rotate" and (gone or behind) and mine):
             on = j.get("root") == O.b32(s["root"]).hex()
-            then.append((f"{what} 已在链上生效，还差绑定新钥匙：" if on else f"有一次 {what} 没做完，再运行会接着用同一把新钥匙：")
+            then.insert(0 if on else len(then), (f"{what} 已在链上生效，还差绑定新钥匙：" if on else f"有一次 {what} 没做完，再运行会接着用同一把新钥匙：")
                         + f"{ME} {'finalize' if on and what == 'recover' else what if not j.get('newBackupFile') else 'evict --new-seed ' + shlex.quote(j['newBackupFile'])}")
     mark = read_json(c.at("DO-NOT-SIGN.json"))
     if mark:                                              # nothing that needs this everyday key: it would be refused
         then = [x for x in then if x.endswith((f"{ME} finalize", f"{ME} recover"))]
-        then.append(f"这个文件夹标为第 {mark.get('case')} 种情况，日常钥匙不能照常签名：" + {1: "删掉这个副本，用原来那台", 2: f"{ME} rotate --from-reserve"
+        if not mine and any(x.endswith(f"{ME} finalize") for x in then):      # done here: only the binding is left
+            pass
+        elif not mine:                                    # most likely the recovery it was told to do, done in another folder
+            then = [x for x in then if not x.endswith(f"{ME} recover")] + ["链上已经换了钥匙。你在别的文件夹做过恢复，就只用那个文件夹，加 --account 指出它；这里什么都不要做。那个文件夹也没了：在这里再恢复一次，recover 加 --new-backup，写比那次再大一的序号。没有做过，才是别人换的：用备份钥匙恢复"]
+        else:
+            then.append(f"这个文件夹标为第 {mark.get('case')} 种情况，日常钥匙不能照常签名：" + {1: "删掉这个副本，用原来那台", 2: f"{ME} rotate --from-reserve"
                     + (f" --pending {h64(s['pendingRoot'])}" if s["pendingRoot"] and not s["escalated"] else "")}.get(mark.get("case"), f"用备份钥匙，{ME} recover"))
-    say("下一步：" + ("\n  ".join([""] + then) if then else "没有要做的事。"))
+    say("下一步：" + ("\n  ".join([""] + then) if then else "没有要做的事。（这里不打开钥匙；钥匙文件和签名记录是否完好，运行 drill 才知道）"))
     return wrong
 
 
@@ -2010,7 +2127,11 @@ def cmd_recover(a, c: Ctx = None) -> int:
     if s["pendingRoot"]:
         kind = pending_is(c, s)
         if kind == "mine":                                # the key says so too, with the seal on what is stored
-            kind = pending_is(c, s, new_signer_of(c, j, s))
+            try:
+                kind = pending_is(c, s, new_signer_of(c, j, s))
+            except SetLost as e:                          # the key says nothing now; finalize will explain, unless it must never come to that
+                if not s["pendingBackupRoot"]:
+                    raise doomed(c, j, e) from None
         if kind == "mine":
             mark_own(c, s)
             say(f"你的恢复已经在链上等待，{when(s['readyAt'])} 可以生效。不用再签。\n下一步：到时候运行 {ME} finalize。")
@@ -2032,7 +2153,11 @@ def cmd_recover(a, c: Ctx = None) -> int:
         was = read_json(j["signer"] + ".signed.recovery")
         if was.get("valid_until", 0) > max(t for t, _ in live) and can_land(was, s):
             say("这次恢复已经签过，还有效。下面是同一份。")
-            sg, _, _ = make_key(c, c.d, "recover")
+            try:
+                sg, _, _ = make_key(c, c.d, "recover")
+            except SetLost as e:
+                raise Stop(1, e.why, f"这把新钥匙再也签不了名，签好的那份恢复不要发：发了，账户就换成这把用不了的钥匙。它 {when(was['valid_until'])} 过期；"
+                           f"等到 {when(was['valid_until'] + DEAD)} 以后，同一条命令加 --new-key，{NEW_SET}") from None
             return handout(c, O.load(sg, None), up)
         if not again:
             say(("上次签的恢复已经过期" if can_land(was, s) else "上次签的恢复上过链，后来被否决了，那份数据不能再用。能否决的只有旧的日常钥匙：不是你自己否决的，就是它被偷了" if j.get("pending") else
@@ -2066,7 +2191,10 @@ def cmd_recover(a, c: Ctx = None) -> int:
     if B.derive(seed, max(0, c.d["backupIndex"]))[1].hex() != c.d.get("backupPk"):
         say("这个种子的序号和记录的不同，正在逐个找，最多半分钟 …")
     pk = None if nb is None else B.derive(seed, nb)[1].hex()
-    new, proof, j = make_key(c, c.d, "recover", newBackup=nb, newBackupPk=pk)
+    try:
+        new, proof, j = make_key(c, c.d, "recover", newBackup=nb, newBackupPk=pk)
+    except SetLost as e:
+        raise replaced(c, read_json(c.at("recover.json")) or {}, s, e) from None
     note_block(c, "recover", up)
     say("正在用两套独立的程序签名并互相核对，大约 20 秒 …")
     x = O.recover(seed, new, PQ.KeyLedger(c.d["ledger"]), up, c.d["chainId"], c.d["address"], c.d["codeHash"], saved=proof,
@@ -2090,7 +2218,13 @@ def cmd_evict(a) -> int:
         return install(c, "recover", s)
     same_set(c, j)
     kind, foreign = pending_is(c, s), bool(s["pendingRoot"])
-    if kind == "mine" and pending_is(c, s, new_signer_of(c, j, s)) == "mine":
+    if kind == "mine":
+        try:
+            kind = pending_is(c, s, new_signer_of(c, j, s))
+        except SetLost as e:
+            if not s["pendingBackupRoot"]:
+                raise doomed(c, j, e) from None
+    if kind == "mine":
         mark_own(c, s)
         if not j.get("newBackupFile"):
             raise Stop(1, "等待中的是你自己的恢复，但它以后的备份钥匙还是旧种子的：小偷照样算得出来", f"等它生效并 {ME} finalize 以后，马上再运行这条命令，换到新种子。监控不要停")
@@ -2170,6 +2304,7 @@ def cmd_evict(a) -> int:
 
 
 CANNOT_USE = "这把日常钥匙我用不了"
+LOST_FOLDER = "是我自己发起的，那把新钥匙没了"
 
 
 def cmd_finalize(a) -> int:
@@ -2185,15 +2320,48 @@ def cmd_finalize(a) -> int:
     if not s["pendingRoot"]:
         raise Stop(1, "链上没有等待中的恢复：还没发起成功，或者被否决了", f"{ME} recover（会接着用同一把新钥匙重新发起）")
     left = s["readyAt"] - min(t for t, _ in live)
-    kind, new = pending_is(c, s), None
-    if kind == "mine":
-        new = new_signer_of(c, j, s)
-        kind = pending_is(c, s, new)
-    if kind != "mine":
+    kind, new, again = pending_is(c, s), None, ""
+    lost = getattr(a, "lost_folder", False) and left <= 0 and kind in ("other", "mine")
+    if kind == "mine" and not lost:
+        try:
+            new = new_signer_of(c, j, s)
+            kind = pending_is(c, s, new)
+        except SetLost as e:                              # it can still take effect, which needs no key: then recover once more
+            if not s["pendingBackupRoot"]:
+                raise doomed(c, j, e) from None
+            say(f"！！{e.why}\n" + ("" if os.path.isfile(j["keyFile"]) else e.then) + "恢复照样能生效，生效以后要再恢复一次，换一把能用的钥匙。")
+            again = f"发出以后，再运行一次 {ME} finalize，它会给出再恢复一次的命令。"
+    if lost:
+        if not s["pendingBackupRoot"]:
+            raise doomed(c)
+        stop = ("" if c.d.get("signer") else "到还有日常钥匙的那个文件夹去运行：") + act(s)
+        path = os.path.abspath(os.path.expanduser(a.backup_file or kind == "mine" and j.get("newBackupFile") or c.d.get("backupFile") or ""))
+        seed = open_seed(c, path)
+        say("正在核对那次恢复的新备份钥匙是不是这个种子的，最多半分钟 …")
+        i = next((i for i in range(32) if backup_root(c, B.derive(seed, i)[1]) == s["pendingBackupRoot"]), None)
+        if i is None:                                     # it would leave an account that this owner cannot recover again
+            raise Stop(1, "等待中的恢复，新备份钥匙不是这个种子的。它生效以后，你用这个种子拿不回账户", "那次用的是别的种子文件，就用 --backup-file 指出它。" + ("" if kind == "mine" else f"不是你发起的，它还没有生效，现在还来得及，马上：{stop}"))
+        say(f"！！等待中的恢复：新根 {h64(s['pendingRoot'])}，大约在 {when(s['readyAt'] - c.d['recoveryDelay'] * (3 if s['escalated'] else 1))} 发起，新备份钥匙是这个种子的第 {i} 号。\n"
+            f"拿到过你种子的人也能发起这样的恢复。和你当时记下的、监控当时发来的对一遍。对不上，或者你没有发起过，就停在这里，它还没有生效，现在还来得及，马上：{stop}\n"
+            "是你自己发起、那边的新日常钥匙没了，才往下走：让它生效，再用备份钥匙恢复一次。")
+        typed(c, LOST_FOLDER, f"确实是这样，就输入这句话 “{LOST_FOLDER}”")
+        data = O.finalize_data()
+        again = (f"发出以后，再运行一次 {ME} finalize，它会让你绑定新钥匙；那把新钥匙真的用不了，它会给出再恢复一次的命令。" if kind == "mine" else
+                 f"发出以后，用备份钥匙再恢复一次：{ME} recover --backup-file {shlex.quote(path)} --new-backup {max(i, c.d['backupIndex']) + 1}")
+    elif kind != "mine":
         # without the present everyday key nothing can stop a copy, and it brings that key back to the owner
         if kind == "other" or left > 0:
             raise theft(c, s, kind)
         have = c.d.get("signer") and os.path.isfile(c.d.get("keyFile") or "")
+        usable = os.path.isfile(j["keyFile"])
+        with contextlib.suppress(Stop):
+            try:
+                mark_of(c.d, j["signer"])
+            except SetLost:
+                usable = False
+        if not usable:
+            raise Stop(1, f"{ALIEN[kind]}。让它生效也没有用：你那把新日常钥匙的文件或见证文件没了，它签不了名", f"能挡的只有现在的日常钥匙，马上：{act(s)}" if have else
+                       "现在的日常钥匙也没有了的话，这个工具没有办法：马上告诉别人不要再往这个地址付款；别的账户用同一个备份种子的，现在就搬走资产")
         say(f"！！{ALIEN[kind]}。\n" + (f"现在的日常钥匙还能用，就不要让它生效，马上：{ME} " + ("evacuate --to 安全地址" if s["escalated"] else f"veto --pending {h64(s['pendingRoot'])}")
                                        + "\n真的用不了（例如忘了口令），才走下面这一步。" if have else "这里没有现在的日常钥匙，谁也否决不了它。") + "让它生效，日常钥匙就是你的了，备份钥匙仍是小偷的：绑定以后要马上把资产搬到一个用新种子开的账户。")
         typed(c, *((CANNOT_USE, f"现在的日常钥匙真的用不了，就输入这句话 “{CANNOT_USE}”") if have else ()))
@@ -2203,12 +2371,12 @@ def cmd_finalize(a) -> int:
         if left > 0:
             say(f"还没到时候：{span(left)}后（{when(s['readyAt'])}）才能生效。\n下一步：到时候再运行 {ME} finalize。监控不要停。")
             return 3
-        data = O.finalize(new, up, c.d["chainId"], c.d["address"], c.d["codeHash"], ask)
+        data = O.finalize_data() if new is None else O.finalize(new, up, c.d["chainId"], c.d["address"], c.d["codeHash"], ask)
     rpc = steady()
     gas = max(ACC.word(rpc(u, "eth_estimateGas", [{"from": O.ANYONE, "to": c.d["address"], "data": "0x" + data.hex()}])) for u in up)
     say("等待期已满。这一步不用钥匙，谁发都一样。")
     show(c, "finalize.data", c.d["address"], data, gas * 5 // 4 + 20_000)
-    say(f"发出以后，再运行一次 {ME} finalize，它会把新钥匙绑定好。")
+    say(again or f"发出以后，再运行一次 {ME} finalize，它会把新钥匙绑定好。")
     return 0
 
 
@@ -2281,10 +2449,10 @@ def cmd_watch(a) -> int:
     q = shlex.quote
     base = f"{c.d['address']} " + " ".join(f"--rpc {q(u)}" for u in c.urls) + f" --state {q(c.at('watch.json'))}"
     notify = f"python3 scripts/watch_notify.py {base} --name {q(a.name)} --notify 你的通知程序"
-    say(f"{CD}\n监控每小时看一次账户。恢复只有等待期内能否决，没有监控就等于没有这道防线。最好在另一台一直开着的机器上再装一份，用别家的 RPC。\n"
-        f"\n1. 做基准（只在手工运行时用 --accept；两个值来自你自己的钥匙，不是从链上抄的）：\npython3 scripts/recovery_watch.py {base} --accept {root} {br}\n"
+    say(f"{CD}\n监控每小时看一次账户。恢复只有等待期内能否决，没有监控就等于没有这道防线。最好在另一台一直开着的机器上再装一份，用别家的 RPC，--name 也换一个，不然分不清每天的消息是哪台发的。\n"
+        f"\n1. 做基准（换过钥匙或恢复过的，先把旧的基准文件移走。只在手工运行时用 --accept；两个值来自你自己的钥匙，不是从链上抄的）：\npython3 scripts/recovery_watch.py {base} --accept {root} {br}\n"
         f"\n2. 发一条测试消息，确认手机真的收到（没有通知程序就去掉 --notify，只弹在这台 Mac 上）：\n{notify} --test\n"
-        f"\n3. 生成定时任务，照它说的安装：\n{notify} --plist      （macOS；Linux 用 --cron 或 --systemd）\n"
+        f"\n3. 生成定时任务，照它说的安装（这是 macOS 的；Linux 把最后的 --plist 换成 --systemd 或 --cron）：\n{notify} --plist\n"
         "\n每天会有一条“还在看”的消息。哪天没有了，就是监控停了。换钥匙或恢复生效以后，要把旧的基准文件移走，再做第 1 步。")
     j = read_json(c.at("recover.json"))
     if j and j.get("root"):
@@ -2324,6 +2492,7 @@ def cmd_card(a) -> int:
     circ, trans, ids = (checksum(PROCESSOR), checksum(TRANSISTORS), "0,1") if main else ("________________", "________________", "______________________")
     names = "                                   （编号 0 是 NAND，1 是 LATCH；写命令时只写 0,1）\n" if main else ""
     where, helpers = set_of(d.get("signer") or ""), ""
+    fives = "  用见证机器的，上面和下面的命令后面都要加：--witness 第一份 --witness 第二份 --witness 第三份 --witness 第四份 --witness 第五份\n" if where else ""
     if where:
         with contextlib.suppress(W.Bad, OSError, ValueError):
             helpers = "  见证机器          " + "，".join(p["name"] for p in W.pairs_in(where)) + "\n                    （五份配对文件是秘密，另一份在：________________。换电脑恢复时，命令后面加五个 --witness 配对文件）\n"
@@ -2335,6 +2504,8 @@ def cmd_card(a) -> int:
 代码哈希      {d['codeHash']}
 备份验证器    {d['verifier']}
 备份序号      {d['backupIndex'] if d['backupIndex'] >= 0 else '没有备份钥匙'}
+备份公钥      {d.get('backupPk') or '没有备份钥匙'}
+              （这些工具都没了，也能用种子文件和口令算出备份钥匙：docs/BACKUP-SEED-zh.md，派生名称 TAPEOUT-PQ-BACKUP-v1）
 恢复等待期    {d['recoveryDelay'] / 86400:g} 天
 RPC 地址      {rpcs}
 部署交易      {d['deployTx'] or '（没有记录）'}
@@ -2386,7 +2557,7 @@ RPC 地址      {rpcs}
 
 整台电脑没了，只有这张卡和备份种子（先装好上面写的工具；抄成一整行，不要断开；“种子文件”换成它的位置，位置里有空格就加引号）
   {whole}
-{fill}  有另存的 account.json：{ME} recover --from 另存的account.json --account 新文件夹 --backup-file 种子文件 --new-backup {d['backupIndex'] + 1}
+{fives}{fill}  有另存的 account.json：{ME} recover --from 另存的account.json --account 新文件夹 --backup-file 种子文件 --new-backup {d['backupIndex'] + 1}
 
 恢复发起以后
   要等 {d['recoveryDelay'] / 86400:g} 天，然后 {ME} finalize
@@ -2406,8 +2577,8 @@ RPC 地址      {rpcs}
 
 # ---------------------------------------------------------------- what went wrong, in plain words
 
-BEHIND = ("链上用过的叶子比这里记录的多：有人在别处用这把日常钥匙签过名。这个文件夹在这里不能照常签名",
-          f"没有恢复、拷贝过这个文件夹，就是钥匙被偷了，马上：{ME} rotate --stolen（换掉钥匙，他就不能再转账）。文件夹是恢复或拷贝来的，或者说不清：{ME} restored")
+BEHIND = ("链上用过的叶子比这里记录的多。可能是这个文件夹被恢复成了旧的，也可能是有人在别处用这把日常钥匙签过名。这个文件夹在这里不能照常签名",
+          f"先想一想：这台电脑或这个文件夹还原过、拷贝过吗？有过，或者说不清：{ME} restored。确定没有，就是钥匙被偷了，马上：{ME} rotate --stolen（换掉钥匙，他就不能再转账）")
 ONLY_BACKUP = f"只剩备份钥匙，马上：{ME} recover --backup-file 种子文件 --new-backup 下一个序号。日常钥匙还没换掉的话，等待期里小偷仍能转账、能否决"
 WHY = [                                                   # part of a message from owner_v6.py: (what, what next); the first that fits
     ("This signer has no other leaf", lambda m: ("这片保留叶子签过的操作还可能上链，这里没有别的叶子了" + ("。恢复还在等待，这片叶子没有否决它" if O.PENDING in m else ""),
@@ -2437,7 +2608,7 @@ WHY = [                                                   # part of a message fr
     ("is pending. If it is not yours", (f"有一个恢复正在等待，这时付款要先弄清它是不是你的", f"{ME} status。不是你的：veto 或 evacuate；明知如此还要付款：加 --pending 新根")),
     ("no recovery is pending", ("链上没有等待中的恢复", f"去掉 --pending；{ME} status")),
     ("escalated", ("这次恢复已经不能否决，换钥匙也挡不住它", f"搬走资产：{ME} evacuate --to 安全地址；只剩保留叶子时用 rotate --pending 新根 --first 地址 金额")),
-    ("RPCs disagree", ("几个 RPC 的说法不同", "等一分钟再试。一直这样，就有一个在说错话：查清是哪个再继续")),
+    ("RPCs disagree", ("几个 RPC 的说法不同", "等一分钟再试。一直这样，就有一个在说错话：用区块浏览器查一下是哪个，再用 --rpc 只写出说得对的那几个（至少两个不同运营方）")),
     ("two RPCs from different operators", ("要两个不同运营方的 RPC", "用 --rpc 给出至少两个")),
     ("chain's time and this machine's differ", ("这台电脑的时间和链上差了两分钟以上", "校准电脑时钟；时钟没错就是 RPC 卡住了，换一个")),
     ("no contract at", ("链上这个地址没有合约：多半是地址抄错，或者链选错了", "拿恢复卡逐个字对一遍账户地址和链 ID")),
@@ -2479,8 +2650,11 @@ def explain(e: BaseException):
     if isinstance(e, RH.RemoteHighWaterError):            # witnesses: never a hint to a reserved leaf, only to the backup key
         if isinstance(e, RH.PinError):
             return 1, f"这台电脑上记见证机器的文件坏了（{clean(e, 200)}）", f"{ME} status"
+        race = ""
+        with contextlib.suppress(Exception):              # a damaged file: then the general advice
+            race = stuck(SEEN[0])
         return 3, "见证机器没有凑够 4 台的确认，所以没有放出签名。可能是断网、关机，也可能有机器的记录不对", \
-            f"{ME} status 看是哪几台。恢复以后运行同一条命令，会接着做，不会多用叶子。以前签好的数据还在 {WHERE[0] or 'out'} 文件夹里，照样能发。一直凑不够，就用备份钥匙（要等满等待期）"
+            race or f"{ME} status 看是哪几台。恢复以后运行同一条命令，会接着做，不会多用叶子。以前签好的数据还在 {WHERE[0] or 'out'} 文件夹里，照样能发。一直凑不够，就用备份钥匙（要等满等待期）"
     while x and not hasattr(x, "server"):
         x = x.__cause__ or x.__context__
     who = f" {x.server}" if x else ""
@@ -2672,6 +2846,8 @@ def parser() -> argparse.ArgumentParser:
     g.add_argument("--replaces", type=int, metavar="LEAF", help="代替这片叶子签过的那笔")
     g.add_argument("--also", action="store_true", help="以前签过、没上链的也还要")
     q = add("finalize", cmd_finalize, "等待期满后让恢复生效，再绑定新钥匙（运行两次）", "finalize")
+    q.add_argument("--lost-folder", action="store_true", help="等待中的恢复是你自己发起的，而那把新日常钥匙没了（例如那台电脑没了）：核对种子，期满后让它生效，再恢复一次")
+    q.add_argument("--backup-file", metavar="FILE", help="和 --lost-folder 一起用：那次恢复用的备份种子文件")
     q.add_argument("--lost-backup", action="store_true", help="只为搬走资产：恢复已经生效，而链上的备份钥匙不是你选的那把，也绑定新的日常钥匙")
     q = add("drill", cmd_drill, "演练：两份钥匙都能打开、能用；不发任何东西", "drill --backup-file /Volumes/USB/seed.json")
     q.add_argument("--backup-file", **seed)

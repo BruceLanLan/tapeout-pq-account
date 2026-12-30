@@ -6,7 +6,7 @@
 
 ## 1. 种子纸上写什么
 
-**用 `owner.py` 开户的，看到这里就够了：** 它把种子加密存进 `seed.json`，从不显示种子本身，您纸上只有口令。所以 `seed.json` 至少存两份，放在两个地方；只剩纸上的口令，恢复不了。下面的写法给自己另外管理种子的人用；`owner.py recover` 只收 `seed.json`，不收手写的种子。
+**用 `owner.py` 开户的，看到这里就够了：** 它把种子加密存进 `seed.json`，从不显示种子本身，您纸上只有口令。哪天这些工具都没了，照第 3 节打开它，序号看恢复卡上的“备份序号”，公钥看“备份公钥”。所以 `seed.json` 至少存两份，放在两个地方；只剩纸上的口令，恢复不了。下面的写法给自己另外管理种子的人用；`owner.py recover` 只收 `seed.json`，不收手写的种子。
 
 | 写什么 | 为什么 |
 |---|---|
@@ -28,15 +28,27 @@
 
 ## 3. 不用我们的工具怎样恢复
 
-`scripts/seed_to_key.py` 是一个独立文件，只要 Python 3.8 以上。建议把它和这一页打印出来，和种子纸放在一起。请在断网、可信的电脑上用。
+`scripts/seed_to_key.py` 是一个独立文件，只要 Python 3.8 以上。建议把它和这一页打印出来，连同 FIPS 205 的 PDF 一起，和种子文件或种子纸放在一起。请在断网、可信的电脑上用。
 
-1. `python3 seed_to_key.py 0`，输入种子（屏幕上不显示）。它只显示序号和公钥。
-2. 和种子纸上的公钥比较。不知道序号，就从 0 往上试：账户里的 `backupRoot` 等于 keccak256(验证合约地址 20 字节 ‖ 公钥 32 字节)。
-3. 需要私钥时加 `--secret-out 文件名`。它写一个新文件，只有您能读。OpenSSL 3.5 以上可以直接用它签名：
+1. 手里是 `seed.json` 的：`python3 seed_to_key.py 0 --seed-file seed.json`，输入口令。手里是种子纸的：`python3 seed_to_key.py 0`，输入种子，空格和大小写不影响。输入的东西屏幕上都不显示，它只显示序号和公钥。有的 Python 没有快速的 scrypt（苹果自带的 3.9 就没有），打开 `seed.json` 要十几分钟，让它跑完。
+2. 和恢复卡或种子纸上的公钥比较。不知道序号，就从 0 往上试：账户里的 `backupRoot` 等于 keccak256(验证合约地址 20 字节 ‖ 公钥 32 字节)。`backupRoot` 用区块浏览器读账户合约的 `backupRoot()` 得到，验证合约地址就是恢复卡上的“备份验证器”；算的是两段原始字节，共 52 字节，不是十六进制文字。
+3. 需要私钥时加 `--secret-out 文件名`。它写一个新文件，只有您能读（PKCS#8 PEM：DER 是固定的 `3052020100300b06096086480165030403140440`，后面接 64 字节私钥）。OpenSSL 3.5 以上可以直接用它签名。苹果自带的 `openssl` 是 LibreSSL，不行：先运行 `openssl version` 看一眼，用 Homebrew 装的就写完整路径 `/opt/homebrew/bin/openssl`。
    `openssl pkeyutl -sign -inkey 文件名 -in 消息 -pkeyopt deterministic:1 -out 签名`
 4. 用完删掉私钥文件。删除不保证磁盘上没有残留，所以最好用以后不再联网的电脑。
 
 这只恢复**钥匙**。要发起账户恢复，还要按合约拼出要签的消息和交易，见 `pq/account_v6.py` 的 `RecoveryOp` 和 [OWNER-GUIDE-zh.md](OWNER-GUIDE-zh.md)。不要签别人给的 32 字节，它可能就是一条恢复。
+
+## 3a. `seed.json` 的格式
+
+不想用 `seed_to_key.py`，也可以照这里自己写。它是一个 JSON 文件，五项都是字符串：`format`（`TAPEOUT-PQ-KEYFILE-v1`）、`kind`（`backup`）、`salt`（32 字节）、`nonce`（12 字节）、`secret`（48 字节）；后三项写成十六进制。
+
+1. 口令先做 Unicode NFKC 规范化，再转成 UTF-8。空格和大小写都算数。
+2. 钥匙 = scrypt(口令, salt, N=131072, r=8, p=1，输出 32 字节)，约用 128 MB 内存。
+3. 用 AES-256-GCM 解密。`secret` 的前 32 字节是密文，后 16 字节是校验码。
+4. 附加数据（AAD）是去掉 `secret` 以后的其余四项，写成一行 JSON：按项名字母顺序排列，冒号和逗号后面没有空格，即 `{"format":"…","kind":"backup","nonce":"…","salt":"…"}`。
+5. 解出的 32 字节就是第 4 节的 `seed`。口令不对或文件坏了，校验码对不上，会报错。
+
+测试文件：`test/fixtures/keyfile-v1-backup.json`，口令 `test only: König ﬁve 密码 words`（`ﬁ` 是一个字符，U+FB01），解出的种子是 keccak256(`keyfile selftest, a test key: backup`)。
 
 ## 4. 算法
 
@@ -53,7 +65,7 @@
 3. 把三个值交给 [FIPS 205](https://doi.org/10.6028/NIST.FIPS.205) 算法 18（`slh_keygen_internal`），参数集 SLH-DSA-SHA2-128s，得到 `PK.root`。
 4. 公钥是 `PK.seed ‖ PK.root`（32 字节）。私钥是 `SK.seed ‖ SK.prf ‖ PK.seed ‖ PK.root`（64 字节）。
 
-- `keccak256` 是以太坊用的那种，**不是** SHA3-256。
+- `keccak256` 是以太坊用的那种，**不是** SHA3-256，Python 自带的 `sha3_256` 不能代替。核对：空输入的结果是 `c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470`。
 - 签名用 FIPS 205 的 pure 模式、空 context、确定性签名。整棵树都要算，不剪枝。
 - 拒绝不是 32 字节的种子，也拒绝不同字节值少于 8 种的种子（那是占位符，不是随机数）。
 - 任何一处改变都要换新标签。
@@ -68,7 +80,7 @@
 | 1 | `9527f1db2e9e7a0dc0eb615ebb00fb89` | `8a9dcaee3006c8ca4bc2706ed49b34ca` | `49449b7bd9c436e84e77699ebf57214f` | `49449b7bd9c436e84e77699ebf57214ff2b3eb0f642955042b41de09030bdb7a` |
 | 258 | `683bfc94126ae8c7f303bbc10473ff08` | `f25ba3913c90040a17b3e2a725c293a8` | `9b22772d5200c62afcb1cbd9064daa5f` | `9b22772d5200c62afcb1cbd9064daa5fc46195e42fd658d87a0d63bf6844b078` |
 
-还要核对签名：只比公钥，发现不了签名那一步的错误。消息是 keccak256(`TAPEOUT-PQ-REHEARSAL-v1` ‖ 链号 97（32 字节）‖ 账户（20 个 `0x11`）‖ 随机数 `62357b294ca756256b576c5da68950c49d0d1823063551ffdcc1dad9d65a07a6`)。对 7,856 字节的签名再算一次 keccak256：
+还要核对签名：只比公钥，发现不了签名那一步的错误。消息是 keccak256(`TAPEOUT-PQ-REHEARSAL-v1` ‖ 链号 97（32 字节）‖ 账户（20 个 `0x11`）‖ 随机数 `62357b294ca756256b576c5da68950c49d0d1823063551ffdcc1dad9d65a07a6`)，链号高位在前；这 32 字节的哈希就是要签的消息，签名时按 pure 模式在前面加 `0x00 0x00`，确定性签名是指 `opt_rand = PK.seed`。对 7,856 字节的签名再算一次 keccak256：
 
 | 序号 | keccak256(签名) |
 |---|---|
@@ -90,4 +102,4 @@
 - 旧账户、旧种子纸继续用 v1，不用搬。新账户在纸上写新名称。
 - 旧账户想换到新派生，要走一次完整恢复。
 
-现在的建议是不改，理由见 NEXT-zh.md 第 0 节。
+现在的建议是不改。

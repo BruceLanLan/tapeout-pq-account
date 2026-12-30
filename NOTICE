@@ -5,6 +5,6 @@ test/fixtures/entrypoint-v07.bin
   Source: https://github.com/eth-infinitism/account-abstraction (tag v0.7.0), GPL-3.0.
   The licence text is in LICENSE-GPL-3.0. The rest of the repository does not depend on this file.
 
-src/WotsAccount.sol: the PackedUserOperation struct follows the interface of the same project.
+src/WotsAccount.sol, src/PqAccount.sol, src/variants/PqAccountT640.sol: the PackedUserOperation struct follows the interface of the same project.
 src/MlDsa65Kat.sol, test/fixtures/wots-mldsa65-eip8051-input.bin: contain the test vector of EIP-8051 (CC0).
 scripts/backup_key_selftest.py: contains one test vector of SLIP-0027, https://github.com/satoshilabs/slips.

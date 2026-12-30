@@ -2,3 +2,18 @@ out/
 cache/
 __pycache__/
 *.pyc
+# keys, seeds, pairing files and signing state made while trying the tools inside the clone
+*.key
+*.pair.json
+seed*.json
+account.json
+setup.json
+witness.json
+watch.json
+card.txt
+**/keys/
+**/log/
+ledger
+mark
+.lock
+**/witness[0-9]*/

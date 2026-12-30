@@ -116,7 +116,7 @@ class MultiHighWater:
     def _read_doc(self) -> dict:
         with open(self.path) as fh:
             d = json.load(fh)
-        if d.get("v") != 1 or type(d.get("seen")) is not dict:
+        if type(d) is not dict or d.get("v") != 1 or type(d.get("seen")) is not dict:
             raise ValueError(f"{self.path} is not a multi-witness file")
         return d
 

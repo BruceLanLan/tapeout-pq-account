@@ -90,7 +90,8 @@ def main(argv: list) -> int:
         write(path[0], {"beat": time.time()})
         return 0
     if ("--check" not in argv or "--beat" in argv or len(path) != 1 or len(name) != 1 or len(program) > 1 or len(hours) != 1
-            or not re.fullmatch(r"\d{1,4}(\.\d+)?", hours[0]) or not 1 <= float(hours[0]) <= 72):
+            or not re.fullmatch(r"\d{1,4}(\.\d+)?", hours[0]) or not 1 <= float(hours[0]) <= 72
+            or N.stray(argv, ("--state", "--name", "--notify", "--hours"), ("--check", *N.MODES))):
         print(__doc__)
         return 2
     program = program[0] if program else None
@@ -102,7 +103,7 @@ def main(argv: list) -> int:
             cmd, log = N.absolute(argv, kind, [path[0], program], __file__), os.path.abspath(path[0]) + ".log"
             sys.stdout.write(N.schedule(kind, cmd, name[0] + "-heartbeat", log) if kind != "--plist" else plistlib.dumps(
                 {"Label": "local.account-heartbeat." + re.sub(r"\W+", "-", name[0]), "ProgramArguments": cmd, "RunAtLoad": True,
-                 "StartCalendarInterval": {"Minute": 47}, "StandardOutPath": log}).decode())
+                 "StartCalendarInterval": {"Minute": 47}, "StandardOutPath": log, "StandardErrorPath": log}).decode())
             return 0
     if "--test" in argv:
         sent = N.deliver("TEST: if you can read this on the device you carry, a missing heartbeat will reach you", name[0], program)

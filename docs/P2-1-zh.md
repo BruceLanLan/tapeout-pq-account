@@ -8,7 +8,7 @@
 
 选 **SLH-DSA-SHA2-128s**，有两个原因：
 - 它是 FIPS 205 的标准参数集；
-- BSC 的 [BEP-736](https://github.com/bnb-chain/BEPs/blob/master/BEPs/BEP-736.md) 草案正是为它加预编译（0x102，6 万 gas）。
+- BSC 的 [BEP-736](https://github.com/bnb-chain/BEPs/blob/master/BEPs/BEP-736.md) 草案正是为它加预编译（现为 0x72，3 万 gas；最初的草案是 0x102，6 万 gas）。
 
 （2026-12-16 更新：BEP-736 改写 PR [bnb-chain/BEPs#743](https://github.com/bnb-chain/BEPs/pull/743)（12-17 已合并）把 SLH-DSA-SHA2-128s 移到 0x72，每次 30,000 gas，输入格式不变；客户端 PR [bnb-chain/bsc#3927](https://github.com/bnb-chain/bsc/pull/3927) 同样。包装合约用 `(0x72, 7920, 上限)` 部署。另一个候选见第 8 节 leanSPHINCS。2026-12-17：#743 已合并，Chapel 测试网 2026-12-21 06:30 UTC 激活 Hooke，详见 XLAYER-zh.md 第 4 节；0x72 的输入和本仓库的 SLH-DSA 验证器一样是纯模式、空 context（M' = 0x00 ‖ 0x00 ‖ m），签名可以直接互用【按代码比对，未在客户端上实测】。）
 （2026-12-21 实测：Hooke 已在 Chapel 激活，14 份冷备份根签名在真实 0x72 上全部返回 1，篡改的都返回 0，见 BSC-CHAPEL-zh.md。）
@@ -108,6 +108,6 @@
 | 预编译 | BSC 0x72（3 万 gas；测试网已激活，主网没有） | EIP-8141 原生验证器（21,200 gas，按旧参数；[EIPs#12932](https://github.com/ethereum/EIPs/pull/12932) 2026-12-21 已合并，改为新参数 23,500 gas） |
 
 **判断：**
-- 冷备份根一生只签几次，13 万次上限不是问题；EVM 验证便宜约 9 倍，是在没有预编译的链上做冷备份根最有吸引力的候选。
+- 冷备份根一生只签几次，13 万次上限不是问题；EVM 验证便宜约 9 倍（2026-12-31：README 现在写 Prague 上约 80.8k gas，Glamsterdam 之后按数据底价约 47 万，优势大部分会被抵消），是在没有预编译的链上做冷备份根最有吸引力的候选。
 - 但它还在审计中、上周刚改过参数，EIP-8141 到 12-21 才跟着换到新参数。现在接入等于跟着一个会动的目标。BSC 测试网上 SLH-DSA 已有预编译，仍以 SLH-DSA 为首选。
 - 接入方法和 SLH-DSA 一样：一个外部验证器，账户不改。参数和审计稳定后再做；要先下载它的 Solidity 验证器和 Python 签名器跑对拍。

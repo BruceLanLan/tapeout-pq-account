@@ -2,6 +2,10 @@
 
 > 中文摘要：这是作者自审用的威胁模型和不变量清单，**不是第三方审计**。范围是 `src/WotsAccount.sol`（v5）和 `pq/pqsig.py` 签名器；v6（`src/PqAccount.sol`）的测试见 3b 节。每条不变量都标了由哪个测试覆盖；没有测试覆盖的单独列出。
 
+> 公开版说明（2026-12-31）：下面提到的 `WotsAccountV5.t.sol`、`mutate_v6.py` 和 SELF-REVIEW 没有放进公开版，那部分覆盖在公开版里无法重跑。见证机器（2026-12-30）不在本文范围，见 [WITNESS](../WITNESS-zh.md) 和 [REMOTE-HIGHWATER](../REMOTE-HIGHWATER-zh.md)。
+>
+> Public edition: `WotsAccountV5.t.sol`, `mutate_v6.py` and SELF-REVIEW are not published, so coverage that rests only on them (including the mutant results) cannot be reproduced from this repository. The witnesses are not covered here.
+
 Scope: `src/WotsAccount.sol` (v5, ERC-4337 EntryPoint v0.7) and the stateful signer `pq/pqsig.py`; v6 (`src/PqAccount.sol`) tests are in section 3b.
 Out of scope: TapeOut's own contracts and governance, the EntryPoint, bundlers, and the KZG / quantum fork experiments.
 
@@ -19,7 +23,7 @@ Out of scope: TapeOut's own contracts and governance, the EntryPoint, bundlers, 
 | Actor | Capability assumed |
 |---|---|
 | Anyone / relayer / bundler | sees every signature in the mempool; can front-run, reorder, delay, drop, resubmit, change gas and salt fields it is not bound to |
-| Quantum adversary | can forge ECDSA, so ECDSA keys give no protection; cannot invert keccak-256 or find second preimages (≈128-bit post-quantum for n = 32) |
+| Quantum adversary | can forge ECDSA, so ECDSA keys give no protection; assumed unable to invert keccak-256 or find second preimages (about 2^128 quantum work for n = 32). Collisions on the signed digest cost about 2^128 classically, or about 2^85 quantum queries with an equally large quantum memory; the SLH-DSA-SHA2-128s backup key is NIST category 1. The account as a whole is no stronger than these |
 | Holder of the primary key (owner, or a thief) | signs any primary operation, rotates, vetoes recovery |
 | Holder of the backup key (owner's cold key, or a thief) | initiates recovery |
 | Malicious call target | any contract the owner calls: reenters, reverts, burns gas, returns huge data |

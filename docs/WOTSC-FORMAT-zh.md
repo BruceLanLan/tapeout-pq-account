@@ -1,6 +1,10 @@
 # WOTS+C 签名的字节格式（2026-12-24）
 
-给要独立实现验证器或签名器的人用：只看本文就能写出来。对照实现是 `pq/pqsig.py` 的 `verify` 和 `src/PqAccount.sol`；本文与它们不一致时，以合约为准并请报错。**未经第三方审计。** 签名器必须遵守的状态规则（一片叶子只签一条消息）在 [SIGNER-SPEC-zh.md](SIGNER-SPEC-zh.md)，本文不重复。
+给要独立实现验证器或签名器的人用：只看本文就能写出来。对照实现是 `pq/pqsig.py` 的 `verify` 和 `src/PqAccount.sol`；本文与它们不一致时，以合约为准并请报错。**未经第三方审计。** 签名器必须遵守的状态规则（一片叶子只签一条消息）在 [SIGNER-SPEC-zh.md](SIGNER-SPEC-zh.md)，本文不重复。2026-12-31 又让一个 AI 代理只看本文和签名器规范写了一遍：验证全对，签名缺几条公式，已补在第 3a 节。
+
+本文只适用于格式 6、数字和 560 的钥匙。`wotsc7.json` 属于未部署的 v7 草案，不能用本文验证；`PqAccountT640` 的 `T` 是 640，其余相同。
+
+`pq/pqsig.py` 的 `verify` 不接收 `h` 和整段 `proof`，不检查第 3 节第 1 步的树高范围和总长度，调用者要先自己检查。
 
 ## 1. 约定
 
@@ -48,10 +52,24 @@ proof = salt ‖ sig[0] ‖ … ‖ sig[63] ‖ auth[0] ‖ … ‖ auth[h−1]
    ```
 8. 当且仅当 `n = root` 时接受。
 
+## 3a. 建树和签名
+
+`skSeed` 和 `pubSeed` 各是 32 字节随机数，互相独立。
+
+1. 第 `leaf` 片叶子第 `i` 条链的起点：`sk[i] = H(skSeed ‖ u32(leaf) ‖ u8(i))`。不加标签，也不含 `pubSeed`。
+2. 建树：每条链从 `sk[i]` 开始，按第 3 节第 5 步的公式走完步号 0 到 14，得到 `end[i]`；再按第 6、7 步算出全部叶子节点和内部节点，最上面的是 `root`。
+3. 找盐：`start = H("TAPEOUT-PQ-SALT-v1" ‖ skSeed ‖ m)`，标签是 18 个 ASCII 字节，不带长度和结尾零。把它当作大端无符号整数，依次试 `start, start+1, …`（模 2^256，先试 `start` 本身），第一个使 64 个数字之和等于 560 的值 `c` 就是盐，`salt = u256(c)`。测试钥匙的 `start` 固定为 0，生产钥匙不允许。
+4. 签名：从 `sk[i]` 开始，步号依次取 `0, …, d[i]−1`，按同一个公式计算，结果就是 `sig[i]`；`d[i] = 0` 时 `sig[i] = sk[i]`。
+5. `auth[l]` 是第 `l` 层（叶子为第 0 层）编号 `(leaf >> l) XOR 1` 的节点。
+
+“联合盐”钥匙（[SIGNER-SPEC](SIGNER-SPEC-zh.md) 7.5）的起点和盐另有公式，见 `pq/pqsig.py` 的 `_sk`、`flip_share` 和 `flip_start`；验证完全相同。
+
+**签名用的测试数据：** `test/fixtures/wotsc-sign.json`，一把公开的钥匙（绝不能真用），带 `skSeed`、盐的搜索起点、第 0 条链的起点和完整的 `proof`。
+
 ## 4. 测试向量
 
-`test/fixtures/wotsc.json`，由 `python3 scripts/wotsc_vectors.py --write` 生成，钥匙是公开的测试钥匙。每条有 `pubSeed`、`root`、`h`、`leaf`、`digest`（就是第 3 节的 `m`，不要再哈希一次）、`proof`、`valid` 和一句说明 `note`。字节串是带 `0x` 的小写十六进制，`h` 和 `leaf` 是整数。既有应通过的，也有只改一处、必须拒绝的。`python3 scripts/wotsc_vectors.py` 重新生成并逐字节比较，再交给两个实现：`pq/pqsig.py` 和 `scripts/wotsc_verify.mjs`。后者由另一个 AI 代理只看本文写成，没有看过代码。合约自己的检查由 `test/WotscVectors.t.sol` 跑同一个文件。
+`test/fixtures/wotsc.json`，由 `python3 scripts/wotsc_vectors.py --write` 生成，钥匙是公开的测试钥匙：`skSeed = H("TAPEOUT-PQ test sk " ‖ L)`，`pubSeed = H("TAPEOUT-PQ test pub " ‖ L)`，都是 ASCII，引号里末尾各有一个空格，`L` 是 `wotsc-vector-` 后接十进制的 `h`，例如 `wotsc-vector-4`；盐从 0 开始找。每条有 `pubSeed`、`root`、`h`、`leaf`、`digest`（就是第 3 节的 `m`，不要再哈希一次）、`proof`、`valid` 和一句说明 `note`。字节串是带 `0x` 的小写十六进制，`h` 和 `leaf` 是整数。既有应通过的，也有只改一处、必须拒绝的。`python3 scripts/wotsc_vectors.py` 重新生成并逐字节比较，再交给两个实现：`pq/pqsig.py` 和 `scripts/wotsc_verify.mjs`。后者由另一个 AI 代理只看本文写成，没有看过代码。合约自己的检查由 `test/WotscVectors.t.sol` 跑同一个文件。
 
 ## 5. 本文不包括
 
-摘要 `m` 怎样从一笔操作算出来、`leaf` 放在哪里，由账户合约规定。8141 帧交易的见 FRAME-TX-FORMAT-zh.md；直接执行和 4337 的见 `src/PqAccount.sol` 里各个 digest 函数，和 `pq/account_v6.py`、`pq/account_8141.py`。
+摘要 `m` 怎样从一笔操作算出来、`leaf` 放在哪里，由账户合约规定。8141 帧交易的见 FRAME-TX-FORMAT-zh.md（没有放进公开版；`wotsc_vectors.py` 和 `wotsc_verify.mjs` 也没有，请直接用 `test/fixtures` 里的数据核对）；直接执行和 4337 的见 `src/PqAccount.sol` 里各个 digest 函数，和 `pq/account_v6.py`、`pq/account_8141.py`。

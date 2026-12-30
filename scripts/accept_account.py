@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -75,7 +76,13 @@ OPENER = urllib.request.build_opener(_NoRedirect)
 def rpc(url, method, params):
     req = urllib.request.Request(url, json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode(),
                                  {"Content-Type": "application/json", "User-Agent": "pq-accept/1"})
-    r = json.load(OPENER.open(req, timeout=30))
+    end, got = time.monotonic() + 60, b""                  # timeout= is per read: a server that drips would hold us for ever
+    with OPENER.open(req, timeout=30) as f:
+        while part := f.read1(1 << 16):
+            got += part
+            if time.monotonic() > end or len(got) > 1 << 26:
+                raise TimeoutError("answer too slow or too long")
+    r = json.loads(got)
     if "error" in r:
         raise RuntimeError(f"{method}: {r['error']}")
     return r["result"]

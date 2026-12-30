@@ -21,7 +21,7 @@ I will acknowledge reports as soon as I can and credit reporters who wish to be 
 
 ## Scope notes / 范围说明
 
-- One-time signatures (WOTS+) are only safe if a leaf is **never** used to sign two different messages. The signer in `pq/pqsig.py` enforces this by persisting state before releasing a signature; anything that bypasses or rolls back that state is in scope.
+- One-time signatures (here WOTS+C) are only safe if a leaf (an "index" in the README) is **never** used to sign two different messages. The signer in `pq/pqsig.py` enforces this by persisting state before releasing a signature; anything that bypasses or rolls back that state is in scope.
   一次性签名只有在同一叶子**绝不**签两条不同消息时才安全；绕过或回滚签名器状态的问题都在范围内。
 - One key tree serves one account on one chain. Deploying the same root on two accounts or chains would let one leaf sign two different digests.
   一棵钥匙树只用于一条链上的一个账户；同一个根部署到多个账户或多条链，会让同一叶子签两条不同消息。

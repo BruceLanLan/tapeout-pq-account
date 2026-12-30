@@ -5,7 +5,8 @@ lost computer. "kills": the program is killed at each step of rotate and recover
 used the everyday key, or copies the owner's recovery; and two accounts. "evict": the backup key is
 stolen, the everyday key is not. "evict2" is the other half of its kills. "nft": ERC-721 and ERC-1155 out of the account.
 "witness": the everyday key needs four of five witnesses, each a process of its own: gone, killed, set back, replaced, an old folder.
-"witness2": files about them damaged, two gone for good, the thief at work, cut off half way through telling them. Three at a time. At the end all output and every file is searched for the seeds and passphrases.
+"witness2": files about them damaged, two gone for good, the thief at work, cut off half way through telling them.
+"dead_ends": folders lost, copied or damaged in the middle of the owner's own recovery. Three at a time. At the end all output and every file is searched for the seeds and passphrases.
 Usage: python3 scripts/owner_selftest.py   (needs forge build, anvil, cast, OpenSSL >= 3.5). TEST keys, about 10 minutes."""
 import glob, http.server, json, os, pty, re, select, shlex, shutil, signal, site, socket, stat, subprocess, sys, tempfile, threading, time  # noqa: E401
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -20,7 +21,7 @@ if len(sys.argv) == 1:
     part = lambda x: subprocess.Popen([sys.executable, "-W", "ignore", __file__, x])  # noqa: E731
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(3) as pool:                                            # three at a time: each part uses a core
-        sys.exit(max(pool.map(lambda x: abs(part(x).wait()), ("stolen", "evict", "journey", "kills", "evict2", "nft", "witness", "witness2"))))
+        sys.exit(max(pool.map(lambda x: abs(part(x).wait()), ("stolen", "evict", "journey", "kills", "evict2", "nft", "witness", "witness2", "dead_ends"))))
 PART, OWNER = sys.argv[1], os.path.join(HERE, "owner.py")
 HOOK, H, CID = "TAPEOUT_PQ_TEST_31337_PASSPHRASES", 4, 31337
 W = {"k": "everyday one two three four", "k2": "second key five six seven", "b": "backup seed eight nine ten", "b2": "another seed eleven twelve"}
@@ -121,8 +122,11 @@ def open_account(home, delay=7, more=()):
     os.makedirs(home)
     os.makedirs(usb)
     seed = usb + "/seed.json"
+    own("init", "--chain", CID, "--rpc", urls[0], "--rpc", urls[1], "--height", H, "--backup-file", usb + "/none/seed.json", *more, home=home, code=1, has="没有文件夹")   # no USB stick: nothing is kept, the next line starts afresh
     own("init", "--chain", CID, "--rpc", urls[0], "--rpc", urls[1], "--height", H, "--backup-file", seed, *more, home=home, secrets=words("k"), has="读回来核对过")
     own("init", home=home, has="读回来核对过")                                    # started again: nothing new
+    for opt, val in (("--backup-file", seed + "2"), ("--chain", "1"), ("--height", "9"), ("--backup-index", "3"), ("--witness", "/none.json")):
+        own("init", opt, val, home=home, code=2, has=("和这次不同", opt, "什么都没改"))      # an option that would have been ignored is refused
     v = cast(own("deploy-data", home=home, has="验证备份钥匙的合约"), home)["contractAddress"]
     d = cast(own("deploy-data", "--delay-days", delay, "--verifier", v, home=home, has=(f"建议 {O.SHORT_DELAY // 86400} 天以上", f"3 倍时间（{3 * delay} 天）", "谁也挡不住")), home)
     if home == HOME:
@@ -196,12 +200,17 @@ def splice(addr, seed, home_):
     ok(get("pendingRoot") == int.from_bytes(k.root, "big") and get("pendingBackupRoot") == int.from_bytes(nb.root, "big"), "the splice is pending")
 
 
+def this_python(line):
+    """The printed `python3`, run by the Python that runs this test: the one on PATH may be another, without the packages."""
+    return line.replace("python3 ", shlex.quote(sys.executable) + " ", 1)
+
+
 def at_terminal(line, answers, home):
     """`line` typed in a new terminal, no variable of ours set. answers: [(part of the prompt, what is typed)]."""
     pid, fd = pty.fork()
     if pid == 0:
         os.chdir(os.path.dirname(HERE))
-        os.execvpe("/bin/sh", ["/bin/sh", "-c", line], env(home, None))
+        os.execvpe("/bin/sh", ["/bin/sh", "-c", this_python(line)], env(home, None))
     out, todo, end = b"", list(answers), time.time() + 120
     while time.time() < end:
         if select.select([fd], [], [], 0.2)[0]:
@@ -441,7 +450,7 @@ def journey():
     # ---- the alert, and the command in it, typed as it is
     w = own("watch", "--name", "t")
     accept = [x for x in w.splitlines() if x.startswith("python3 scripts/recovery_watch.py")][0]
-    sh = lambda line: subprocess.run(line, shell=True, cwd=os.path.dirname(HERE), capture_output=True, text=True, env=env(HOME, None))  # noqa: E731
+    sh = lambda line: subprocess.run(this_python(line), shell=True, cwd=os.path.dirname(HERE), capture_output=True, text=True, env=env(HOME, None))  # noqa: E731
     r = sh(accept)
     ok(r.returncode == 0 and "baseline saved" in r.stdout, "the watch takes the printed values: " + r.stdout + r.stderr)
     evil = thief(seed, "thief1")
@@ -526,7 +535,7 @@ def journey():
     ok(f"owner.py rotate --account {folder_}/account.json --from-reserve" in r.stdout, "a new terminal may not have the variable: the commands name the account")
     for x in ("init backup deploy-data accept status pay resend landed veto evacuate rotate restored recover finalize drill watch card").split():
         own(x, "--help", has=f"例子：\n  python3 scripts/owner.py {x}")
-    own("card", "--out", TMP + "/card.txt", has=(owner.checksum(addr), "第一个小时", "被偷、被人看过", "最多否决两次"))
+    own("card", "--out", TMP + "/card.txt", has=(owner.checksum(addr), "备份公钥      " + acct()["backupPk"], "第一个小时", "被偷、被人看过", "最多否决两次"))
     own("restored", has=("第 1 种", "第 2 种", "第 3 种"))
     ok(own("restored") and not os.path.exists(HOME + "/tapeout-pq-owner/DO-NOT-SIGN.json"), "explaining changes nothing")
 
@@ -1511,8 +1520,50 @@ def _trouble(w):
     w.down(4)
     t = own("evict", "--new-seed", TMP + "/usb2/seed.json", has="签好了")
     w.down(3)
-    own("evict", "--new-seed", TMP + "/usb2/seed.json", code=3, has=("没有凑够 4 台", "以前签好的数据还在"))
+    own("evict", "--new-seed", TMP + "/usb2/seed.json", code=3, has=("没有凑够 4 台", "以前签好了（否决恢复"))
     ok(json.load(open(json.load(open(box + "/recover.json"))["signer"] + ".witness")) == {"set": "witness1"}, "the new key keeps the five")
+
+    # ---- too few witnesses while a stranger's recovery runs: each answer has the deadline and what still helps, never `recover`
+    new = ("evict", "--new-seed", TMP + "/usb2/seed.json")
+    for gone in ((3, 4), (2, 3, 4)):
+        story()
+        pend = thief(seed, f"thief-r{len(gone)}")
+        w.down(*gone)
+        late = ("见证机器坏了，它照样计时", f"还剩 7.0 天，期限是 {owner.when(get('readyAt'))}", "让至少 4 台见证机器恢复", "备份钥匙现在帮不上", "没有别的办法")
+        for cmd, code in ((("status",), 1), (("veto", "--pending", hex(pend)), 3), (("evacuate", "--to", SAFE), 3), (new, 3), ((*new, "--no-witness"), 3)):
+            t = own(*cmd, code=code, has=late)
+            ok("就用备份钥匙" not in t and "马上用备份钥匙" not in t and "等不及" not in t, f"{cmd}: no way that is closed")
+        own("recover", *more, "--no-witness", code=1, has=("账户不接受第二个", owner.when(get("readyAt"))))
+    for i in (2, 3, 4):                                                           # the old disk in another machine, at the old address
+        shutil.move(w.dirs[i], w.dirs[i] + "-moved")
+        w.dirs[i] += "-moved"
+        w.up(i)
+    delay_over(addr)                                                              # and too late is only when somebody has finalized it
+    settled(own("veto", "--pending", hex(pend)), has="恢复被否决了")
+    w.down(2, 3, 4)
+    for i in (2, 3, 4):
+        shutil.move(w.dirs[i], w.dirs[i][:-6])
+        w.dirs[i] = w.dirs[i][:-6]
+    w.up(2, 3, 4)
+
+    story()                                                                       # a veto that was signed before needs no witness
+    pend = thief(seed, "thief-s")
+    own("veto", "--pending", hex(pend))
+    w.down(3, 4)
+    t = own("status", code=1, has=("以前签好了（否决恢复", "不用见证机器"))
+    ok(data_of(own("veto", "--pending", hex(pend), code=3, has="以前签好了（否决恢复")) == [], "nothing new is handed out")
+    cast(t)
+    mine()
+    ok(get("vetoes") == 1 and not get("pendingRoot"), "the printed line has cancelled it")
+    own("status", code=1, has=("趁现在没有别人的恢复在等待", "evict --new-seed"))
+    settled(own(*new, "--no-witness", has="签好了"), has="恢复已经发起")
+    own("status", code=1, has=("你自己发起的恢复正在等待", "等你自己的恢复期满"))
+
+    story()                                                                       # his copy of the owner's recovery: that key comes back to the owner
+    w.down(3, 4)
+    own("recover", *more, "--no-witness", has="签好了")
+    splice(addr, seed, HOME)
+    own("status", code=1, has=("见证机器坏了，它照样计时", "等到期限运行", "日常钥匙会是你的"))
 
     # ---- the everyday key is stolen and used: the last rotation, and again when two are gone
     story()
@@ -1670,6 +1721,135 @@ def _witnesses(w):
     private(HOME)
 
 
+def dead_ends():
+    """What the random sequences of 2026-12-31 found: places from which no printed command led on."""
+    box, h3, h4 = HOME + "/tapeout-pq-owner", TMP + "/home3", TMP + "/home4"
+
+    # ---- his own recovery is pending, and the computer that started it is lost
+    addr, seed = open_account(HOME)
+    shutil.copy(box + "/account.json", TMP + "/saved.json")
+    os.makedirs(h3), os.makedirs(h4)
+    rec = lambda h, i: ("recover", "--from", TMP + "/saved.json", "--account", h + "/tapeout-pq-owner", "--backup-file", seed, "--new-backup", i)  # noqa: E731
+    settled(own(*rec(h3, 1), home=h3), has="恢复已经发起", home=h3)
+    shutil.rmtree(h3)
+    own(*rec(h4, 1), home=h4, code=1, has=("不要否决", "finalize", "--lost-folder"))
+    late = ("finalize", "--lost-folder", "--backup-file", seed)
+    own(*late, home=h4, code=1, has=("不要否决", owner.when(get("readyAt"))))
+    delay_over(addr)
+    own("finalize", home=h4, code=1, has="--lost-folder")
+    ok(data_of(own(*late, home=h4, code=1, has=("还没有生效", "第 1 号"))) == [], "a plain yes is not the sentence")
+    own("backup", "new", "--backup-file", TMP + "/other-seed.json", home=h4, secrets=words(backup=W["b"]))
+    own("finalize", "--lost-folder", "--backup-file", TMP + "/other-seed.json", home=h4, code=1, stdin=owner.LOST_FOLDER + "\n", has=("不是这个种子的", "到还有日常钥匙的那个文件夹去运行"))
+    cast(own(*late, home=h4, stdin=owner.LOST_FOLDER + "\n", has=("再恢复一次", "--new-backup 2", owner.h64(get("pendingRoot")))), h4)
+    mine()
+    own("status", home=h4, code=1, has=("那个文件夹没了", "再恢复一次"))
+    settled(own("recover", "--backup-file", seed, "--new-backup", 2, home=h4), has="恢复已经发起", home=h4)
+    delay_over(addr)
+    cast(own("finalize", home=h4), h4)
+    mine()
+    own("finalize", home=h4, has="完成")
+    settled(own("pay", SHOP, "0.1", home=h4, secrets=words("k", "k2")), home=h4, secrets=words("k", "k2"))
+
+    # ---- the lost folder's recovery named no backup key: to let it take effect would close the account for ever
+    shutil.rmtree(HOME), shutil.rmtree(HOME + "-usb"), shutil.rmtree(h3, ignore_errors=True)
+    addr, seed = open_account(HOME)
+    shutil.copy(box + "/account.json", TMP + "/saved.json")
+    os.makedirs(h3)
+    settled(own(*rec(h3, 1)[:-2], "--no-backup", home=h3, stdin=owner.NO_BACKUP_WORDS + "\nyes\n"), has="恢复已经发起", home=h3)
+    for cmd in (("finalize",), ("recover",)):                                       # its passphrase is forgotten: waiting would close the account
+        ok("等到期满" not in own(*cmd, home=h3, code=1, secrets=words(**{"new-again": WRONG}), has=("不要等", "搬走资产")), "not told to wait")
+    gone = glob.glob(h3 + "/tapeout-pq-owner/keys/k*.key")
+    gone = max(gone)
+    os.rename(gone, TMP + "/gone.key")
+    own("recover", home=h3, code=1, has=("永远拿不出来", "先放回原处"))
+    os.rename(TMP + "/gone.key", gone)
+    delay_over(addr)
+    ok(data_of(own("finalize", "--lost-folder", "--backup-file", seed, code=1, stdin=owner.LOST_FOLDER + "\n", has=("永远拿不出来", "现在的日常钥匙搬走资产"))) == [], "nothing to send")
+    os.remove(gone)
+    ok(data_of(own("finalize", home=h3, code=1, has=("永远拿不出来", "哪里都没有这把钥匙了"))) == [], "nor in the folder that made it")
+    settled(own("evacuate", "--to", SAFE))
+
+    # ---- his own recovery, and the new key's file is gone, or its passphrase forgotten
+    shutil.rmtree(HOME), shutil.rmtree(HOME + "-usb"), shutil.rmtree(h3)
+    addr, seed = open_account(HOME)
+    settled(own("recover", "--backup-file", seed, "--new-backup", 1), has="恢复已经发起")
+    os.rename(box + "/keys/k2.key", TMP + "/k2.key")
+    own("recover", code=3, has="你的恢复已经在链上等待")
+    delay_over(addr)
+    own("finalize", has=("先放回原处", "再恢复一次", "cast send"))
+    os.rename(TMP + "/k2.key", box + "/keys/k2.key")
+    own("finalize", code=1, secrets=words(**{"new-again": WRONG}), has=("真的想不起来", "--lost-folder"))
+    cast(own("finalize", "--lost-folder", "--backup-file", seed, stdin=owner.LOST_FOLDER + "\n", has="第 1 号"))
+    mine()
+    own("finalize", code=1, secrets=words(**{"new-again": WRONG}), has=("真的想不起来", "新文件夹", "--new-backup 2"))
+    own("finalize", has="完成")                                                    # it is there after all
+    cast(own("rotate", secrets=words("k", "k2"), has="签好了"))                      # an ordinary rotation: the backup key is still his
+    mine()
+    ok("小偷" not in own("rotate", code=1, secrets=words(**{"new-again": WRONG}), has=("真的想不起来", "用备份钥匙")), "nobody has robbed him")
+    own("rotate", secrets=words("k", "k"), has="完成")
+
+    # ---- a restored folder: `status` says what `pay` will say
+    shutil.rmtree(HOME), shutil.rmtree(HOME + "-usb")
+    addr, seed = open_account(HOME)
+    own("status")
+    os.rename(box, TMP + "/orig")
+    shutil.copytree(TMP + "/orig", box, symlinks=True)
+    ok("没有要做的事" not in own("status", code=1, has=("恢复、拷贝来的", "restored")), "a copy is not in order")
+    own("pay", SHOP, "0.1", code=1, has="restored")
+
+    # ---- witness files of the wrong shape, or gone
+    w = Five(5)
+    try:
+        five = w.args(0, 1, 2, 3, 4)
+        shutil.rmtree(HOME), shutil.rmtree(HOME + "-usb")
+        addr, seed = open_account(HOME, more=five)
+        rec = ("recover", "--backup-file", seed, "--new-backup", 1)
+        for f, text in (("seen.json", "[]"), ("set.json", "5"), ("set.json", "{}")):
+            f = f"{box}/witness1/{f}"
+            with open(f) as x:
+                old = x.read()
+            with open(f, "w") as x:
+                x.write(text)
+            for cmd in (("status",), ("pay", SHOP, "0.1")):
+                ok("程序出错" not in own(*cmd, code=1, has=("坏了", "recover")), f"{f} is {text}")
+            with open(f, "w") as x:
+                x.write(old)
+        killed(("O._pop", "after", 1), *rec)                                       # the new key exists, nothing is sent
+        os.rename(box + "/witness1/pin2.json", TMP + "/pin2")
+        own(*rec, code=1, has=("还没上链", "--new-key"))
+        settled(own(*rec, "--new-key", *five), has="恢复已经发起")
+        for f in glob.glob(box + "/keys/k1*"):
+            os.remove(f)                                                           # the everyday key is gone: why he recovers
+        with open(max(glob.glob(box + "/keys/k*.witness"))) as x:
+            os.remove(f"{box}/{json.load(x)['set']}/seen.json")
+        t = own("status", code=1, has="你自己发起的恢复正在等待")
+        ok("recover" not in t.split("下一步")[-1], "no second recovery while his own is pending")
+        own(*rec, code=3, has="你的恢复已经在链上等待")
+        delay_over(addr)
+        cast(own("finalize", has=("恢复照样能生效", "再恢复一次")))
+        mine()
+        t = own("finalize", code=1, has=("用不了", "新文件夹", "--new-backup 2"))
+        shutil.copy(box + "/account.json", TMP + "/saved.json")
+        shutil.rmtree(h3, ignore_errors=True)
+        os.makedirs(h3)
+        t = own("recover", "--from", box + "/account.json", "--account", h3 + "/tapeout-pq-owner", "--backup-file", seed, "--new-backup", 2, *five, home=h3)
+        settled(t, has="恢复已经发起", home=h3)
+        delay_over(addr)
+        cast(own("finalize", home=h3), h3)
+        mine()
+        own("finalize", home=h3, has="完成")
+        settled(own("pay", SHOP, "0.1", home=h3, secrets=words("k", "k2")), home=h3, secrets=words("k", "k2"))
+
+        shutil.rmtree(HOME), shutil.rmtree(HOME + "-usb")                          # signed, not sent, and then the files are lost
+        addr, seed = open_account(HOME, more=five)
+        own(*rec, has="签好了")
+        with open(max(glob.glob(box + "/keys/k*.witness"))) as x:
+            os.remove(f"{box}/{json.load(x)['set']}/pin2.json")
+        ok(data_of(own(*rec, code=1, has=("恢复不要发", "--new-key"))) == [], "it is not handed out again")
+    finally:
+        w.down(*range(5))
+
+
 s_ = socket.socket()
 s_.bind(("127.0.0.1", 0))
 port = s_.getsockname()[1]
@@ -1691,7 +1871,7 @@ try:
     RICH = A.rpc(url, "eth_accounts", [])[0]
     A.rpc(url, "anvil_setCode", [O.EP, "0x" + open(os.path.join(A.ROOT, "test/fixtures/entrypoint-v07.bin"), "rb").read().hex()])
     A.rpc(url, "anvil_setCode", [REVERTER, "0x5f5ffd"])
-    {"journey": journey, "kills": kills, "stolen": stolen, "evict": evict, "evict2": evict, "nft": nft, "witness": witnesses, "witness2": witnesses}[PART]()
+    {"journey": journey, "kills": kills, "stolen": stolen, "evict": evict, "evict2": evict, "nft": nft, "witness": witnesses, "witness2": witnesses, "dead_ends": dead_ends}[PART]()
     no_secret()
 finally:
     node.terminate()

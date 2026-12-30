@@ -106,6 +106,7 @@ with tempfile.TemporaryDirectory() as d:
     # commands
     CHECK = ("--check", "--state", "rel/b", "--name", "My savings", "--notify", hook)
     want = [sys.executable, os.path.abspath(R.__file__), "--check", "--state", os.path.abspath("rel/b"), "--name", "My savings", "--notify", hook]
+    ok(call(*CHECK, "--test", "--plist")[0] == 2 and call(*CHECK, "--plist", "or", "--cron")[0] == 2, "two modes at once, or a stray word: refused")
     ok(plistlib.loads(call(*CHECK, "--plist")[1].encode())["ProgramArguments"] == want, "launchd text")
     ok(shlex.split(call(*CHECK, "--cron")[1].splitlines()[-1][11:])[:-3] == want, "crontab text")
     t = call(*CHECK, "--systemd")[1]

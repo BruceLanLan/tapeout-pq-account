@@ -61,9 +61,32 @@ def stand_alone():
     for a in ((bytes(32), 0), (seed[:16], 0), (seed, -1), (seed, 1 << 32)):
         ok(isinstance(error(K.derive, *a), ValueError) and isinstance(error(B.derive, *a), ValueError), "both refuse")
 
+    # ---- seed.json without our tools: section 3a of the document
+    from Crypto.Cipher import AES
+    from Crypto.Protocol.KDF import scrypt
+    for n, size in ((2, 0), (16, 7), (1024, 40)):
+        word, salt = os.urandom(size), os.urandom(32)
+        ok(K.scrypt_slow(word, salt, n) == scrypt(word, salt, 32, N=n, r=8, p=1), f"scrypt by hand, N={n}")
+    for size in (0, 1, 16, 32, 45):
+        key, nonce, about, text = os.urandom(32), os.urandom(12), os.urandom(size * 3), os.urandom(size)
+        c = AES.new(key, AES.MODE_GCM, nonce=nonce)
+        c.update(about)
+        sealed = b"".join(c.encrypt_and_digest(text))
+        ok(K.gcm_open(key, nonce, about, sealed) == text, f"AES-256-GCM by hand, {size} bytes")
+        for x in {0, len(sealed) - 1}:
+            ok(isinstance(error(K.gcm_open, key, nonce, about, sealed[:x] + bytes([sealed[x] ^ 1]) + sealed[x + 1:]), ValueError), "a changed bit")
+        ok(isinstance(error(K.gcm_open, key, nonce, about + b"x", sealed), ValueError), "other associated data")
+    with open(os.path.join(ROOT, "test/fixtures/keyfile-v1-backup.json")) as f:
+        sealed = json.load(f)
+    word = "test only: König \ufb01ve 密码 words"
+    ok(K.open_sealed(sealed, word) == B.keccak(b"keyfile selftest, a test key: backup"), "the published seed file")
+    ok(isinstance(error(K.open_sealed, sealed, word + " "), ValueError) and isinstance(error(K.open_sealed, {**sealed, "kind": "everyday"}, word), ValueError)
+       and isinstance(error(K.open_sealed, {**sealed, "salt": 7}, word), ValueError), "a wrong passphrase, another kind, a damaged file")
+
     # ---- the document says what is tested
     with open(os.path.join(ROOT, "docs/BACKUP-SEED-zh.md")) as f:
         doc = f.read()
+    ok(word in doc and "`TAPEOUT-PQ-KEYFILE-v1`" in doc and f"N={1 << 17}, r=8, p=1" in doc and B.keccak(b"").hex() in doc, "the document's seed file")
     ok(f"`{B.LABEL.decode()}`" in doc and f"{len(B.LABEL)} 字节" in doc, "the document's label")
     ok(set(re.findall(r"种子 = `([0-9a-f]{64})`", doc)) == {v["seed"] for v in vec}, "the document's seed")
     rows = re.findall(r"^\| (\d+) \| `(\w+)` \| `(\w+)` \| `(\w+)` \| `(\w+)` \|$", doc, re.M)
@@ -211,7 +234,8 @@ def main():
             os.environ.update(env)
 
     # ---- importing, deriving and finding an index need no OpenSSL and start no program
-    code = ("import subprocess, sys\ndef no(*a, **kw): sys.exit('a program was started')\nsubprocess.Popen = subprocess.run = no\n"
+    code = ("import subprocess, sys\nfrom eth_hash.auto import keccak\nkeccak(b'')\n"      # without cffi, pycryptodome runs `file` once as it loads
+            "def no(*a, **kw): sys.exit('a program was started')\nsubprocess.Popen = subprocess.run = no\n"
             "from pq import backup_key as B\ns = B.keccak(b'owner checks: test backup seed')\npk = B.derive(s, 1)[1]\n"
             "print(pk.hex(), B.find_index(s, '0x' + '11' * 20, B.keccak(b'\\x11' * 20 + pk)))")
     r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env={**env, "OPENSSL": "/nonexistent", "PATH": ""}, capture_output=True, text=True)

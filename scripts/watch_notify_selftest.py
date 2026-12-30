@@ -122,10 +122,23 @@ with tempfile.TemporaryDirectory() as d:
     # commands
     ok(run(QUIET, 0, ("--test",))[1].startswith("[Savings] TEST"), "--test sends")
     ok(run(QUIET, 0, ("--accept", "0x1", "0x2"))[0] == 2, "--accept is refused here")
-    with contextlib.redirect_stdout(io.StringIO()) as o:
+    with contextlib.redirect_stdout(io.StringIO()) as o, contextlib.redirect_stderr(io.StringIO()) as how:
         c = N.main([ADDR, "--rpc", "https://a", "--rpc", "https://b", "--state", "rel/s", "--name", "My savings; rm", "--notify", hook, "--plist"])
+    ok(re.search(r"launchctl bootstrap gui/\$\(id -u\) ~/Library/LaunchAgents/local\.account-watch\.[0-9a-f]{8}\.plist", how.getvalue()) and "监控正常" in how.getvalue(), "launchd: how to install it")
+    base = [ADDR, "--rpc", "https://a", "--rpc", "https://b", "--state", "rel/s", "--name", "x", "--notify", hook]
+    for extra in (["--plist", "（macOS；Linux", "用", "--cron", "或", "--systemd）"], ["--test", "--plist"], ["--plist", "--cron"], ["surplus"], ["--accept", "0x1", "0x2"]):
+        with contextlib.redirect_stdout(io.StringIO()) as no:
+            c2 = N.main([*base, *extra])
+        ok(c2 == 2 and "<plist" not in no.getvalue(), f"{extra}: refused, not scheduled as a watch that never looks")
+    for flag in ("--plist", "--cron", "--systemd", "--test"):
+        with contextlib.redirect_stdout(io.StringIO()) as no, contextlib.redirect_stderr(io.StringIO()) as why:
+            c2 = N.main([ADDR, "--rpc", "https://a", "--rpc", "https://b", "--state", "rel/s", "--name", "x", "--notify", p("not-there"), flag])
+        ok(c2 == 2 and "没有这个通知程序" in why.getvalue() and not no.getvalue(), f"{flag}: a notifier that does not exist is said, not scheduled")
+    with contextlib.redirect_stdout(io.StringIO()) as named, contextlib.redirect_stderr(io.StringIO()):
+        N.main([ADDR, "--rpc", "https://a", "--rpc", "https://b", "--state", "rel/s", "--name", "x", "--notify", "cat", "--plist"])
+    ok(shutil.which("cat") in plistlib.loads(named.getvalue().encode())["ProgramArguments"], "--notify NAME: the file that was found, not one of that name here")
     pl = plistlib.loads(o.getvalue().encode())
-    ok(c == 0 and pl["Label"] == "local.account-watch.My-savings-rm" and "--plist" not in pl["ProgramArguments"]
+    ok(c == 0 and re.fullmatch(r"local\.account-watch\.[0-9a-f]{8}", pl["Label"]) and pl["StandardErrorPath"] == pl["StandardOutPath"] and "--plist" not in pl["ProgramArguments"]
        and os.path.abspath("rel/s") in pl["ProgramArguments"] and pl["StartCalendarInterval"] == {"Minute": 17} and "StartInterval" not in pl, "launchd file")
     with contextlib.redirect_stdout(io.StringIO()) as o:
         c = N.main([ADDR, "--rpc https://a --rpc https://b", "--state", p("s"), "--name", "x"])
@@ -251,11 +264,12 @@ with tempfile.TemporaryDirectory() as d:
     full = N.HERE
     N.HERE = os.path.join(os.path.expanduser("~"), "my vault", "scripts")
     run(line(70.0), 0)
-    ok("约 70.0 小时后生效" in zh[0] and f"cd ~/'my vault' && python3 scripts/owner.py veto --pending {root}\n" in zh[0]
+    ok("约 70.0 小时后生效" in zh[0] and "cd ~/'my vault'\n" in zh[0] and f"python3 scripts/owner.py veto --pending {root}\n" in zh[0]
+       and zh[0].index("evacuate --to") < zh[0].index("veto --pending") < zh[0].index("evict")
        and os.path.expanduser("~") not in zh[0], f"the command can be pasted, and no user name leaves: {zh[0]}")
     N.HERE = full
     esc = N.chinese(N.outside("ALERT\nALERT: RECOVERY PENDING, can be finalized NOW by anyone; new root 0x11, new backup root 0x0. If it is not yours: it can no longer be vetoed, move"))
-    ok("已经不能否决" in esc and "owner.py" not in esc and "没有。" in esc, f"escalated: no veto command: {esc}")
+    ok("已经不能否决" in esc and "owner.py evacuate" in esc and "owner.py veto" not in esc and "没有。" in esc, f"escalated: no veto command: {esc}")
     ok("新的日常钥匙：0x" + "0" * 62 + "11；" in esc, "the Chinese text shows a key in full, as owner.py does")
     ok("没有中文说法" in N.chinese("ALERT\nALERT: something of a later version") and "日常钥匙变了" in N.chinese("ALERT\nALERT: root changed: a -> b"),
        "an unknown line is announced, not dropped")
@@ -278,7 +292,9 @@ with tempfile.TemporaryDirectory() as d:
     ok(c == 1 and "jumped by 200" in m and "RECOVERY PENDING" in m and "leaf counter: 1300" not in m, f"beside a pending recovery: both: {m}")
     ok(run(Q(1), 1)[0] == 0 and run(Q(2), 1) == (0, ""), "a new key starts near 0: no jump")
     for bad in (("--max-leaves",), ("--max-leaves", "-1"), ("--max-leaves", "x"), ("--max-leaves", "1", "--max-leaves", "2")):
-        ok(run(QUIET, 0, bad) == (2, ""), f"a mistyped limit: {bad}")
+        c, m = run(QUIET, 0, bad)
+        ok(c == 2 and "looks at nothing" in m and "这次查不清" in zh[0], f"a mistyped command, scheduled, says so: {bad}")
+    ok("looks at nothing" in run(QUIET, 0, ("0x12", "0x13"))[1] and run(QUIET, 0, ("--test", "--plist")) == (2, ""), "words left over; at the terminal it is only printed")
     os.remove(p("s.notify"))
 
     # the built-in macOS notification, with a stand-in for osascript that shows what macOS would

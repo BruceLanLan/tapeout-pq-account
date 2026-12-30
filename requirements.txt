@@ -6,5 +6,5 @@ pycryptodome==3.23.0
 eth-abi==5.2.0
 eth-account==0.13.7
 eth-utils==5.3.1           # also pulled in by eth-account; imported directly by three scripts
-rlp==4.1.0                 # also pulled in by eth-account; used directly by scripts/p8141_floor.py
+rlp==4.1.0                 # also pulled in by eth-account
 ckzg==2.1.7

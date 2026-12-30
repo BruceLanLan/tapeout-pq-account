@@ -32,11 +32,12 @@ sys.path[:0] = [os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.
 try:
     from eth_abi import decode, encode  # noqa: E402
     from eth_hash.auto import keccak  # noqa: E402
+    from eth_keys import keys  # noqa: E402
 except ImportError as e:
     if __name__ != "__main__":
         raise
     print(f"还不能查：缺 Python 包（{e.name}）。先进到这个文件夹，再运行这两行：\n"
-          "  source ~/tapeout-pq-venv/bin/activate\n  python3 -m pip install --require-hashes -r requirements.lock\n"
+          "  source ~/tapeout-pq-venv/bin/activate\n  python3 -m pip install --require-hashes -r requirements-checkup.lock\n"
           "第一行说找不到，就先运行 python3 -m venv ~/tapeout-pq-venv。")
     sys.exit(2)
 
@@ -83,7 +84,10 @@ aw = lambda a: bytes(12) + bytes.fromhex(a[2:])  # noqa: E731
 
 def address(s: str, what: str) -> str:
     """Lower case; a mixed-case address must have the right checksum."""
+    s = s.strip()
     h = s[2:] if s[:2] in ("0x", "0X") else ""
+    if len(h or s) == 64 and all(c in "0123456789abcdefABCDEF" for c in h or s):
+        raise Refuse(f"{what}有 64 位，像是私钥，不是地址。本工具不要私钥，这次也没有发出去。真是私钥的话，它已经留在终端的历史记录里：当它泄露了，尽快换钱包")
     if len(h) != 40 or any(c not in "0123456789abcdefABCDEF" for c in h):
         raise Refuse(f"{what}不是地址：应该是 0x 加 40 位十六进制")
     if int(h, 16) == 0:
@@ -123,7 +127,7 @@ def server(url: str):
     """Which operator, as far as a URL can show: the host. Ports count only on this machine."""
     u = urllib.parse.urlsplit(url)
     h = (u.hostname or "").rstrip(".")
-    return ("here", u.port) if h in ("localhost", "127.0.0.1", "::1") else h
+    return ("here", u.port) if h in ("localhost", "127.0.0.1", "::1") else h if h.replace(".", "").isdigit() else ".".join(h.split(".")[-2:])
 
 
 class Chain:
@@ -165,7 +169,7 @@ class Chain:
                 err = e
             if i + 1 < tries:
                 self.sleep(min(1.5 * 2 ** i, 4))
-        raise Refuse(f"{self.name[url]}没有回答（{method}：{str(err)[:120]}）")
+        raise Refuse(f"{self.name[url]}没有回答。检查网络，过几分钟重跑，或者换一个 RPC（{method}：{str(err)[:120]}）")
 
     def same(self, method, *params):
         """One value all RPCs agree on, or None."""
@@ -697,6 +701,10 @@ def main(argv=None, rpc=None, out=print, sleep=time.sleep) -> int:
     p.add_argument("--save", metavar="文件", help="搬之前用：把查到的存成清单。要在旧地址领的挖矿奖励，先领完再存")
     p.add_argument("--before", metavar="文件", help="搬完以后用：和 --save 存的清单对照，看有没有落下的")
     p.add_argument("--tx", action="append", default=[], metavar="交易哈希", help="和 --before 一起用：把 BEM 从旧地址转到新账户的那笔交易。转了几笔就写几次")
+    def wrong(_):                                          # argparse would repeat what was typed: it may be a seed phrase
+        out("没查成：命令写得不对。旧地址只写一个，0x 开头；别的都要跟在 --rpc 这样的选项后面。不要输入私钥或助记词。用法见 --help")
+        sys.exit(2)
+    p.error = wrong
     rc = run(p.parse_args(argv), rpc, out, sleep)
     out("\n" + LAST)
     return rc
@@ -718,6 +726,13 @@ def run(a, rpc, out, sleep) -> int:
         hashes = [x.lower() for x in a.tx]
         if not all(H.WORD.fullmatch(x) for x in hashes):
             raise Refuse("--tx 后面要写交易哈希：0x 加 64 位十六进制")
+        for x in hashes:                                   # a private key looks just like a transaction hash
+            try:
+                mine = keys.PrivateKey(bytes.fromhex(x[2:])).public_key.to_address()
+            except Exception:  # noqa: BLE001  not a possible key
+                continue
+            if mine in (who, new):
+                raise Refuse("--tx 后面写的是这个地址的私钥，不是交易哈希。没有发出去，但它已经留在终端的历史记录里：当它泄露了，尽快换钱包")
         if a.history:
             check_urls(a.history if len(a.history) == 2 else [], f"--history 要写两次，用两个不同运营方、能查很早记录的 RPC，互相核对。2026-12-30 试过这两个（第二个时好时坏，没查成就重跑）：{TWO_OLD}")
         before = load_before(a.before, who) if a.before else None
@@ -725,7 +740,7 @@ def run(a, rpc, out, sleep) -> int:
             raise Refuse(f"{a.save} 已经存在，不覆盖：换一个文件名")
         if a.save and not os.access(os.path.dirname(os.path.abspath(a.save)), os.W_OK):
             raise Refuse(f"写不进 {os.path.dirname(os.path.abspath(a.save))} 这个文件夹，或者没有它")
-        print("正在查，大约一两分钟" + ("；翻历史要再等几分钟到半小时" if a.history else "") + "……", file=sys.stderr)
+        print("正在查，大约一两分钟，节点慢的时候要几分钟，中间不会有提示" + ("；翻历史要再等几分钟到半小时" if a.history else "") + "……", file=sys.stderr)
         ch, rep = Chain(a.rpc, rpc, sleep), Report()
         if before and before["block"] > ch.block:
             raise Refuse("清单比现在的区块还新：RPC 落后了，换一个")

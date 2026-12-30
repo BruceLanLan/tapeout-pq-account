@@ -88,6 +88,18 @@ def vectors(fmt=6):
             ask(f"sign {v['leaf']} {m.hex()} {p[:32].hex()}", "0 " + p[32:32 * 65].hex(), "vector: signature")
             ask(f"build {v['leaf']}", f"0 {k.root.hex()} {p[32 * 65:].hex()}", "vector: root and path")
             signed += 1
+    if fmt == 6:                                             # one published key with the production salt start: docs/WOTSC-FORMAT-zh.md 3a
+        v = json.load(open(os.path.join(ROOT, "test", "fixtures", "wotsc-sign.json")))
+        k, m, p, leaf = PQ.WotsKey(b(v, "skSeed"), b(v, "pubSeed"), v["h"], salt_prf=True), b(v, "digest"), b(v, "proof"), v["leaf"]
+        k._build()
+        salt, sig, auth = k.sign(leaf, m)
+        assert (k.root, k.salt_start(m).to_bytes(32, "big"), k._sk(leaf, 0), b32(salt)) == tuple(b(v, f) for f in ("root", "saltStart", "chainStart0", "salt"))
+        assert b32(salt) + b"".join(sig) + b"".join(auth) == p
+        verify(k.pub_seed, k.root, v["h"], leaf, m, PQ.TARGET, p, True, "the published signing vector")
+        key(k)
+        ask(f"sign {leaf} {m.hex()} {p[:32].hex()}", "0 " + p[32:32 * 65].hex(), "the published signing vector: signature")
+        ask(f"build {leaf}", f"0 {k.root.hex()} {p[32 * 65:].hex()}", "the published signing vector: root and path")
+        signed += 1
     return len(vs), signed
 
 

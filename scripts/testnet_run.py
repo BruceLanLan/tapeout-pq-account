@@ -282,6 +282,8 @@ def deploy_once(ch, st, save, name, data, value):
     return {"tx": rc["transactionHash"], "block": int(rc["blockNumber"], 16), "gasUsed": F.gas(rc), "address": addr}
 
 def main():
+    if set(sys.argv[1:]) - {"--dry", "--ledger-only"}:       # --help too: never start the run by mistake
+        sys.exit(__doc__)
     dry = "--dry" in sys.argv
     sec = load_json(os.path.join(CFG, "testnet.json"))
     assert sec and sec["chainId"] == CHAIN_ID, "no testnet key file"

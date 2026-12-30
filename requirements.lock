@@ -1,5 +1,5 @@
 # Every Python package the scripts need, direct and indirect, as installed here on 2026-12-25.
-# Python: 3.9.6 (macOS arm64). No test on another version is recorded.
+# Python: 3.9.6 (macOS arm64). The self-tests also passed on 3.12.13 and 3.14.2 (2026-12-31), but not with every package of this list installed.
 # Made 2026-12-25 from the installed versions, read only. The hashes are those the package index lists for each version
 # (https://pypi.org/pypi/<name>/<version>/json), for every platform; the copies installed here were not hashed.
 # Install: python3 -m pip install --require-hashes -r requirements.lock

@@ -6,7 +6,7 @@
 
 - 以太坊侧的标准方向是无状态的 SPHINCS 系钱包（Vitalik 2026-12-04，见 EIP8141-zh.md）。
 - BSC 侧有 [BEP-736](https://github.com/bnb-chain/BEPs/blob/master/BEPs/BEP-736.md) 草案，计划加 ML-DSA-44（合并版改为 ML-DSA-65）和 SLH-DSA-SHA2-128s 验签预编译。
-- 几个提案里的预编译地址互不相同（0x12、0x70、0x101/0x102），还没定下来。注（2026-12-05）：列入 Jenner 硬分叉的 [BEP-706](https://github.com/bnb-chain/BEPs/blob/master/BEPs/BEP-706.md)（草案，毫秒时间戳预编译）规定用 0x70，也就是 BSC 迁移报告给 PQ 公钥存储用的地址。
+- 几个提案里的预编译地址曾经互不相同（0x12、0x70、0x101/0x102）。2026-12-31 更新：BEP-706 用 0x70，已随 Jenner 在 BSC 主网启用；BEP-736 合并版用 0x71 和 0x72，测试网已激活，主网还没有。注（2026-12-05）：列入 Jenner 硬分叉的 [BEP-706](https://github.com/bnb-chain/BEPs/blob/master/BEPs/BEP-706.md)（草案，毫秒时间戳预编译）规定用 0x70，也就是 BSC 迁移报告给 PQ 公钥存储用的地址。
 
 所以账户不能把算法和地址写死，要能在不迁移资产的情况下换签名算法。
 

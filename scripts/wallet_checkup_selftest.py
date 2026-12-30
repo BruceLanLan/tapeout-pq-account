@@ -212,11 +212,41 @@ def says(got, rc, *has, no=()):
         ok(x not in got[1], f"reassures: {x}")
 
 
+def typed(m):
+    """What must never leave this computer when it is typed in the wrong place: a private key, a seed phrase."""
+    from eth_keys import keys
+    key = "ab" * 32
+    own_ = keys.PrivateKey(bytes.fromhex(key)).public_key.to_address()
+
+    def call(*args):
+        out, asked = [], []
+        with contextlib.redirect_stderr(io.StringIO()) as err, contextlib.redirect_stdout(io.StringIO()) as std:
+            try:
+                rc = m.main([*args, "--rpc", A, "--rpc", B], rpc=lambda *x: asked.append(x), out=lambda x="": out.append(x), sleep=lambda s: None)
+            except SystemExit as e:
+                rc = e.code
+        return (rc, "\n".join(out) + err.getvalue() + std.getvalue()), asked
+    for args in ((key,), ("0x" + key,), (" 0X" + key.upper() + " ",), (OLD, "--probe", key), (OLD, "--new", "0x" + key, "--before", "none.json")):
+        got, asked = call(*args)
+        says(got, 2, "像是私钥", "没有发出去", no=(key, key.upper()))
+        ok(not asked, "a private key in the place of an address asks nobody anything")
+    for who, new in ((own_, NEW), (OLD, own_)):
+        got, asked = call(who, "--before", "none.json", "--new", new, "--tx", "0x" + key)
+        says(got, 2, "私钥，不是交易哈希", no=(key,))
+        ok(not asked, "a private key in the place of a transaction asks nobody anything")
+    got, asked = call("apple", "banana", "cat", "--whatever")
+    says(got, 2, "命令写得不对", no=("apple", "banana", "cat"))
+    ok(not asked, "a seed phrase asks nobody anything")
+    ok(m.address("  " + OLD + "\n", "x") == OLD, "spaces around a pasted address")
+    ok(m.server("https://a.publicnode.com") == m.server("https://b.publicnode.com") != m.server("https://a.example.org"), "one operator is one")
+
+
 def hits(sig, contract=None, url=None, answer=(False, b"")):
     return lambda u, c, d, a: answer if d[:4] == sel(sig) and contract in (None, c) and url in (None, u) else a
 
 
 def cases(m, tmp):
+    typed(m)
     new = lambda: World(m)  # noqa: E731
     w = new()
     says(w.run(), 0, "查到 0 件", "0 项没查成", "BEM：1.23456789", "NAND 7，LATCH 9", "NAND 0，LATCH 4", "电路（主处理器）：3 个，#1、#6、#11",
@@ -647,6 +677,9 @@ MUTANTS = {
     "another beacon counts in BNB too": ('return "BNB" if slot and slot == ch.same("eth_getStorageAt", TRANSISTORS, BEACON_SLOT) else None', 'return "BNB"'),
     "every owed() is BNB": ('if not (code and code != "0x" and code == main):', "if False:"),
     "owed() is BEM without asking": ("== BEM else None", "!= 0 else None"),
+    "a private key is sent as a transaction": ("            if mine in (who, new):", "            if False:"),
+    "a private key is just no address": ('if len(h or s) == 64 and all(', 'if False and all('),
+    "two names of one operator pass as two": ('".".join(h.split(".")[-2:])', "h"),
     "two empty answers are the same code": ('code != "0x" and code == main', "code == main"),
     "a dead server is asked for ever": ("            except Refuse as gone:\n                self.stop", "            except ZeroDivisionError as gone:\n                self.stop"),
 }

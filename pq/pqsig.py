@@ -16,8 +16,9 @@ used leaf. Re-signing a recorded (leaf, digest) uses the recorded salt, never a 
 the grind rule cannot make one leaf sign two different m'. State files written before the salt was recorded
 (format 1: {"used": {leaf: digest_hex | null}}) are read as "salt unknown"; the salt is ground once with the
 current rule and recorded on the next sign. Files older than format 6 open only with legacy=True.
-Re-broadcasting the same signed data is always safe (WOTS signing is deterministic). To cancel an operation that
-was signed but never landed, sign a new operation: landing a later leaf retires all earlier ones on-chain.
+Re-broadcasting the same signed data is always safe (WOTS signing is deterministic). To replace an operation
+that was signed but has not landed, use Signer.replace (it inherits maxNonce, so at most one of the two can land).
+A plain new operation retires the old one only if the new one lands first; if the old one lands first, both execute.
 `WotsKey.sign` is the raw primitive (no state) and exists for tests only.
 v5 (docs/v5-4337.md): a missing state file is never a new tree (Signer.new creates one,
 Signer.recover opens reserved leaves after a loss); reserved leaves sign only an account self-call to rotate or
@@ -156,7 +157,7 @@ class WotsKey:
     def salt_start(self, m: bytes) -> int:
         """Where the salt search starts for digest m. With salt_prf the start is a keyed PRF of the digest, so an
         attacker cannot predict the salt (chosen-message security needs only target collision resistance of
-        m' = keccak(m ‖ salt), not full collision resistance); the same digest still gives the same salt."""
+        m' = keccak(m ‖ salt); the digest m itself still needs collision resistance); the same digest still gives the same salt."""
         if self.joint:
             raise ModeMismatch("joint-salt key: the salt start comes from the flip with the host "
                                "(Signer.joint_commit / joint_sign), never from the key alone")
